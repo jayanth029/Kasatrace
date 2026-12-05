@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&family=Baloo+Tamma+2:wght@500;600;700;800&family=Noto+Sans:wght@400;500;600;700&family=Noto+Sans+Devanagari:wght@400;500;600;700&family=Noto+Sans+Kannada:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="staff.css">
 </head>
 <body>
 <div class="stage">
@@ -22,6 +23,7 @@
       <li><b>Sell recyclables</b> to the corporation</li>
     </ul>
     <p class="side-ai"><b>KasaMitra</b>, the AI helper, answers in English, Hindi and Kannada, typed or spoken.</p>
+    <div class="side-data"><span>Data: <b id="side-data">connecting…</b></span><a class="side-staff" href="#staff">Open the staff panel →</a></div>
     <p class="side-foot">Team Invictus · HackBites 4.0 · Demo OTP 1234</p>
   </aside>
   <div class="device">
@@ -33,7 +35,13 @@
     </div>
   </div>
 </div>
+<div id="staff" aria-live="polite"></div>
 <script src="i18n.js"></script>
+<script src="shared/seed.js"></script>
+<script src="shared/service.js"></script>
+<script src="shared/prompts.js"></script>
+<script src="data.js"></script>
 <script src="app.js"></script>
+<script src="staff.js"></script>
 </body>
 </html>

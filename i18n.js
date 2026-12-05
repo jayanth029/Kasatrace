@@ -25,7 +25,7 @@ en: {
   st_submitted:'Submitted', st_assigned:'Assigned to ward officer', st_progress:'Work in progress', st_resolved:'Resolved',
   st_alerted:'Contractor alerted', st_auto_coming:'Auto on its way', st_check:'7-day clean check', check_line:'Day {n} of 7: still clean',
   officer_line:'Ward officer: Prakash M. (sample)', contractor_line:'Contractor: Green Wheels Services (sample)', progress_title:'Progress',
-  filed_on:'Filed', demo_speed:'Demo: updates arrive faster than in real life.',
+  filed_on:'Filed', demo_speed:'Updates appear here as soon as staff act on them.',
   step_what:'What is the problem?', cat_dumping:'Garbage dumped in public', cat_dumping_d:'Road, footpath, empty plot, drain',
   cat_person:'Someone is dumping', cat_person_d:'A house, shop, vehicle or unknown person', cat_staff:'Staff not doing their work',
   cat_staff_d:'Collector, sweeper or official', cat_missed:"Garbage auto didn't come", cat_missed_d:'Your street was skipped',
@@ -54,7 +54,7 @@ en: {
   cb_cat:'Type', urgency:'Urgency', department:'Sent to', cb_advice:'Meanwhile', cb_new:'Ask about something else', cbc_billing:'Billing or payment', cbc_app:'App problem',
   map_title:'Waste map · RR Nagar', map_alt:'Drawn map of Ideal Homes Township, RR Nagar', filter_all:'All', legend_green:'Give waste here',
   legend_red:'No dumping', legend_yellow:'Watched, many complaints', legend_you:'Your home',
-  map_note:'Drawn map, not to scale. Places and reports are sample data.', caution_title:'Never dump waste here',
+  map_note:'Drawn map, not to scale. Shows places and citizen reports from the last 7 days.', caution_title:'Never dump waste here',
   caution_body:'Roads, footpaths, empty plots, lakes and drains. Repeat dumpers can be fined ₹5,000 to ₹10,000.',
   places_title:'Places near you', reports_7d:'{n} reports in 7 days', open_hours:'Open', accepts:'Takes', analyze_ai:'Find the cause with AI',
   ai_analyzing:'AI is reading the reports…', ai_result_t:'AI analysis', ai_pattern:'Pattern', ai_cause:'Likely cause', ai_fix:'Suggested fix', ai_conf:'Confidence',
@@ -121,6 +121,9 @@ en: {
   fb_generic:'I can help with complaints, pickup times, booking a pickup and selling recyclables. If your problem is different, request a call back and our team will phone you.',
   profile:'Your profile', appearance:'Look', light:'Light', dark:'Dark', read_aloud_setting:'Read-aloud buttons',
   read_aloud_d:'Show speaker buttons that read screens and replies aloud', logout:'Log out', reset_demo:'Reset demo data',
+  sending:'Sending…', save_failed:'Could not save', err_offline:'Check your internet connection and try again.',
+  legend_reports:'Citizen reports', rep_title:'Citizen report', rep_private:'Reported by a citizen. Names and photos are never shown on the map.',
+  nt_wt_t:'Weight confirmed', nt_wt_b:'{kg} kg weighed. Final price: {price}.', nt_paid_t:'Payment sent', nt_paid_b:'{amt} for {kg} kg of recyclables, sent to your UPI.',
   about:'KasaTrace demo · Team Invictus · HackBites 4.0'
 },
 hi: {
@@ -148,7 +151,7 @@ hi: {
   st_submitted:'दर्ज हुई', st_assigned:'वार्ड अधिकारी को सौंपी गई', st_progress:'काम जारी है', st_resolved:'हल हो गई',
   st_alerted:'ठेकेदार को सूचना दी गई', st_auto_coming:'गाड़ी रास्ते में है', st_check:'7 दिन की सफ़ाई जाँच', check_line:'दिन {n}/7: अब भी साफ़',
   officer_line:'वार्ड अधिकारी: प्रकाश एम. (नमूना)', contractor_line:'ठेकेदार: ग्रीन व्हील्स सर्विसेज़ (नमूना)', progress_title:'प्रगति',
-  filed_on:'दर्ज', demo_speed:'डेमो: असल से जल्दी अपडेट आते हैं।',
+  filed_on:'दर्ज', demo_speed:'स्टाफ़ के कार्रवाई करते ही अपडेट यहाँ दिखते हैं।',
   step_what:'समस्या क्या है?', cat_dumping:'सार्वजनिक जगह पर फेंका गया कचरा', cat_dumping_d:'सड़क, फुटपाथ, खाली प्लॉट, नाला',
   cat_person:'कोई कचरा फेंक रहा है', cat_person_d:'कोई घर, दुकान, गाड़ी या अनजान व्यक्ति', cat_staff:'कर्मचारी काम नहीं कर रहे',
   cat_staff_d:'कचरा कर्मी, सफ़ाईकर्मी या अधिकारी', cat_missed:'कचरा गाड़ी नहीं आई', cat_missed_d:'आपकी गली छूट गई',
@@ -177,7 +180,7 @@ hi: {
   cb_cat:'प्रकार', urgency:'ज़रूरत', department:'किसे भेजा', cb_advice:'तब तक', cb_new:'किसी और बात के लिए पूछें', cbc_billing:'बिल या भुगतान', cbc_app:'ऐप की समस्या',
   map_title:'कचरा नक्शा · आरआर नगर', map_alt:'आइडियल होम्स टाउनशिप, आरआर नगर का चित्र-नक्शा', filter_all:'सभी', legend_green:'यहाँ कचरा दें',
   legend_red:'कचरा फेंकना मना', legend_yellow:'निगरानी में, कई शिकायतें', legend_you:'आपका घर',
-  map_note:'चित्र-नक्शा, सही पैमाने पर नहीं। जगहें और शिकायतें नमूना डेटा हैं।', caution_title:'यहाँ कभी कचरा न फेंकें',
+  map_note:'चित्र-नक्शा, सही पैमाने पर नहीं। जगहें और पिछले 7 दिनों की नागरिक शिकायतें दिखाता है।', caution_title:'यहाँ कभी कचरा न फेंकें',
   caution_body:'सड़क, फुटपाथ, खाली प्लॉट, झील और नाले। बार-बार फेंकने वालों पर ₹5,000 से ₹10,000 तक जुर्माना हो सकता है।',
   places_title:'आपके पास की जगहें', reports_7d:'7 दिनों में {n} शिकायतें', open_hours:'खुलने का समय', accepts:'क्या लेते हैं', analyze_ai:'AI से कारण पता करें',
   ai_analyzing:'AI शिकायतें पढ़ रहा है…', ai_result_t:'AI विश्लेषण', ai_pattern:'पैटर्न', ai_cause:'संभावित कारण', ai_fix:'सुझाया गया हल', ai_conf:'भरोसा',
@@ -244,6 +247,9 @@ hi: {
   fb_generic:'मैं शिकायत, पिकअप समय, पिकअप बुकिंग और रीसायकल बेचने में मदद कर सकता हूँ। आपकी समस्या अलग हो तो कॉल बैक माँगें, हमारी टीम आपको फ़ोन करेगी।',
   profile:'आपकी प्रोफ़ाइल', appearance:'रूप', light:'लाइट', dark:'डार्क', read_aloud_setting:'पढ़कर सुनाने के बटन',
   read_aloud_d:'स्क्रीन और जवाब पढ़कर सुनाने वाले बटन दिखाएँ', logout:'लॉग आउट', reset_demo:'डेमो डेटा रीसेट करें',
+  sending:'भेजा जा रहा है…', save_failed:'सेव नहीं हो सका', err_offline:'इंटरनेट कनेक्शन जाँचें और फिर कोशिश करें।',
+  legend_reports:'नागरिकों की शिकायतें', rep_title:'नागरिक की शिकायत', rep_private:'एक नागरिक ने दर्ज की। नक्शे पर नाम और फ़ोटो कभी नहीं दिखाए जाते।',
+  nt_wt_t:'वज़न की पुष्टि हुई', nt_wt_b:'{kg} किलो तौला गया। अंतिम शुल्क: {price}।', nt_paid_t:'भुगतान भेजा गया', nt_paid_b:'{kg} किलो रीसायकल सामान के लिए {amt} आपके UPI में भेजे गए।',
   about:'कसाट्रेस डेमो · टीम इन्विक्टस · हैकबाइट्स 4.0'
 },
 kn: {
@@ -271,7 +277,7 @@ kn: {
   st_submitted:'ದಾಖಲಾಗಿದೆ', st_assigned:'ವಾರ್ಡ್ ಅಧಿಕಾರಿಗೆ ವಹಿಸಲಾಗಿದೆ', st_progress:'ಕೆಲಸ ನಡೆಯುತ್ತಿದೆ', st_resolved:'ಪರಿಹಾರವಾಗಿದೆ',
   st_alerted:'ಗುತ್ತಿಗೆದಾರರಿಗೆ ಎಚ್ಚರಿಕೆ', st_auto_coming:'ವಾಹನ ಬರುತ್ತಿದೆ', st_check:'7 ದಿನಗಳ ಸ್ವಚ್ಛತೆ ಪರಿಶೀಲನೆ', check_line:'ದಿನ {n}/7: ಇನ್ನೂ ಸ್ವಚ್ಛ',
   officer_line:'ವಾರ್ಡ್ ಅಧಿಕಾರಿ: ಪ್ರಕಾಶ್ ಎಂ. (ಮಾದರಿ)', contractor_line:'ಗುತ್ತಿಗೆದಾರ: ಗ್ರೀನ್ ವೀಲ್ಸ್ ಸರ್ವೀಸಸ್ (ಮಾದರಿ)', progress_title:'ಪ್ರಗತಿ',
-  filed_on:'ದಾಖಲು', demo_speed:'ಡೆಮೊ: ನಿಜಕ್ಕಿಂತ ಬೇಗ ಅಪ್‌ಡೇಟ್‌ಗಳು ಬರುತ್ತವೆ.',
+  filed_on:'ದಾಖಲು', demo_speed:'ಸಿಬ್ಬಂದಿ ಕ್ರಮ ಕೈಗೊಂಡ ತಕ್ಷಣ ಅಪ್‌ಡೇಟ್‌ಗಳು ಇಲ್ಲಿ ಕಾಣುತ್ತವೆ.',
   step_what:'ಸಮಸ್ಯೆ ಏನು?', cat_dumping:'ಸಾರ್ವಜನಿಕ ಸ್ಥಳದಲ್ಲಿ ಎಸೆದ ಕಸ', cat_dumping_d:'ರಸ್ತೆ, ಪಾದಚಾರಿ ಮಾರ್ಗ, ಖಾಲಿ ನಿವೇಶನ, ಚರಂಡಿ',
   cat_person:'ಯಾರೋ ಕಸ ಎಸೆಯುತ್ತಿದ್ದಾರೆ', cat_person_d:'ಮನೆ, ಅಂಗಡಿ, ವಾಹನ ಅಥವಾ ಅಪರಿಚಿತ ವ್ಯಕ್ತಿ', cat_staff:'ಸಿಬ್ಬಂದಿ ಕೆಲಸ ಮಾಡುತ್ತಿಲ್ಲ',
   cat_staff_d:'ಕಸ ಸಂಗ್ರಾಹಕ, ಪೌರಕಾರ್ಮಿಕ ಅಥವಾ ಅಧಿಕಾರಿ', cat_missed:'ಕಸದ ವಾಹನ ಬರಲಿಲ್ಲ', cat_missed_d:'ನಿಮ್ಮ ಬೀದಿ ಬಿಟ್ಟುಹೋಗಿದೆ',
@@ -300,7 +306,7 @@ kn: {
   cb_cat:'ವಿಧ', urgency:'ತುರ್ತು', department:'ಯಾರಿಗೆ ಕಳುಹಿಸಲಾಗಿದೆ', cb_advice:'ಅಲ್ಲಿಯವರೆಗೆ', cb_new:'ಬೇರೆ ವಿಷಯ ಕೇಳಿ', cbc_billing:'ಬಿಲ್ ಅಥವಾ ಪಾವತಿ', cbc_app:'ಆ್ಯಪ್ ಸಮಸ್ಯೆ',
   map_title:'ಕಸದ ನಕ್ಷೆ · ಆರ್‌ಆರ್ ನಗರ', map_alt:'ಐಡಿಯಲ್ ಹೋಮ್ಸ್ ಟೌನ್‌ಶಿಪ್, ಆರ್‌ಆರ್ ನಗರದ ಚಿತ್ರ ನಕ್ಷೆ', filter_all:'ಎಲ್ಲಾ', legend_green:'ಇಲ್ಲಿ ಕಸ ಕೊಡಿ',
   legend_red:'ಕಸ ಎಸೆಯಬಾರದು', legend_yellow:'ನಿಗಾದಲ್ಲಿದೆ, ಹಲವು ದೂರುಗಳು', legend_you:'ನಿಮ್ಮ ಮನೆ',
-  map_note:'ಚಿತ್ರ ನಕ್ಷೆ, ನಿಖರ ಅಳತೆಯಲ್ಲ. ಸ್ಥಳಗಳು ಮತ್ತು ದೂರುಗಳು ಮಾದರಿ ಮಾಹಿತಿ.', caution_title:'ಇಲ್ಲಿ ಎಂದಿಗೂ ಕಸ ಎಸೆಯಬೇಡಿ',
+  map_note:'ಚಿತ್ರ ನಕ್ಷೆ, ನಿಖರ ಅಳತೆಯಲ್ಲ. ಸ್ಥಳಗಳು ಮತ್ತು ಕಳೆದ 7 ದಿನಗಳ ನಾಗರಿಕರ ದೂರುಗಳನ್ನು ತೋರಿಸುತ್ತದೆ.', caution_title:'ಇಲ್ಲಿ ಎಂದಿಗೂ ಕಸ ಎಸೆಯಬೇಡಿ',
   caution_body:'ರಸ್ತೆ, ಪಾದಚಾರಿ ಮಾರ್ಗ, ಖಾಲಿ ನಿವೇಶನ, ಕೆರೆ ಮತ್ತು ಚರಂಡಿ. ಪದೇ ಪದೇ ಎಸೆಯುವವರಿಗೆ ₹5,000 ರಿಂದ ₹10,000 ವರೆಗೆ ದಂಡ ವಿಧಿಸಬಹುದು.',
   places_title:'ನಿಮ್ಮ ಹತ್ತಿರದ ಸ್ಥಳಗಳು', reports_7d:'7 ದಿನಗಳಲ್ಲಿ {n} ದೂರುಗಳು', open_hours:'ತೆರೆಯುವ ಸಮಯ', accepts:'ಏನು ಸ್ವೀಕರಿಸುತ್ತಾರೆ', analyze_ai:'AI ಮೂಲಕ ಕಾರಣ ಹುಡುಕಿ',
   ai_analyzing:'AI ದೂರುಗಳನ್ನು ಓದುತ್ತಿದೆ…', ai_result_t:'AI ವಿಶ್ಲೇಷಣೆ', ai_pattern:'ಕಂಡುಬರುವ ರೀತಿ', ai_cause:'ಸಂಭಾವ್ಯ ಕಾರಣ', ai_fix:'ಸೂಚಿಸಿದ ಪರಿಹಾರ', ai_conf:'ವಿಶ್ವಾಸ',
@@ -367,6 +373,9 @@ kn: {
   fb_generic:'ದೂರು, ಪಿಕಪ್ ಸಮಯ, ಪಿಕಪ್ ಬುಕಿಂಗ್ ಮತ್ತು ಮರುಬಳಕೆ ಮಾರಾಟದಲ್ಲಿ ನಾನು ಸಹಾಯ ಮಾಡಬಲ್ಲೆ. ನಿಮ್ಮ ಸಮಸ್ಯೆ ಬೇರೆಯಿದ್ದರೆ ಮರು ಕರೆ ಕೇಳಿ, ನಮ್ಮ ತಂಡ ನಿಮಗೆ ಕರೆ ಮಾಡುತ್ತದೆ.',
   profile:'ನಿಮ್ಮ ಪ್ರೊಫೈಲ್', appearance:'ನೋಟ', light:'ಲೈಟ್', dark:'ಡಾರ್ಕ್', read_aloud_setting:'ಓದಿ ಹೇಳುವ ಬಟನ್‌ಗಳು',
   read_aloud_d:'ಪರದೆ ಮತ್ತು ಉತ್ತರಗಳನ್ನು ಓದಿ ಹೇಳುವ ಬಟನ್‌ಗಳನ್ನು ತೋರಿಸಿ', logout:'ಲಾಗ್ ಔಟ್', reset_demo:'ಡೆಮೊ ಮಾಹಿತಿ ಮರುಹೊಂದಿಸಿ',
+  sending:'ಕಳುಹಿಸಲಾಗುತ್ತಿದೆ…', save_failed:'ಉಳಿಸಲು ಆಗಲಿಲ್ಲ', err_offline:'ಇಂಟರ್ನೆಟ್ ಸಂಪರ್ಕ ಪರಿಶೀಲಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
+  legend_reports:'ನಾಗರಿಕರ ದೂರುಗಳು', rep_title:'ನಾಗರಿಕರ ದೂರು', rep_private:'ಒಬ್ಬ ನಾಗರಿಕರು ದಾಖಲಿಸಿದ್ದಾರೆ. ನಕ್ಷೆಯಲ್ಲಿ ಹೆಸರು ಮತ್ತು ಫೋಟೋ ಎಂದಿಗೂ ತೋರಿಸುವುದಿಲ್ಲ.',
+  nt_wt_t:'ತೂಕ ದೃಢಪಡಿಸಲಾಗಿದೆ', nt_wt_b:'{kg} ಕೆಜಿ ತೂಕ ಮಾಡಲಾಗಿದೆ. ಅಂತಿಮ ಶುಲ್ಕ: {price}.', nt_paid_t:'ಹಣ ಕಳುಹಿಸಲಾಗಿದೆ', nt_paid_b:'{kg} ಕೆಜಿ ಮರುಬಳಕೆ ವಸ್ತುಗಳಿಗೆ {amt} ನಿಮ್ಮ UPI ಗೆ ಕಳುಹಿಸಲಾಗಿದೆ.',
   about:'ಕಸಟ್ರೇಸ್ ಡೆಮೊ · ಟೀಮ್ ಇನ್ವಿಕ್ಟಸ್ · ಹ್ಯಾಕ್‌ಬೈಟ್ಸ್ 4.0'
 }
 };

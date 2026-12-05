@@ -1,0 +1,6 @@
+# local database, uploaded photos and secrets
+server/data/
+.env
+node_modules/
+tests/tmp*/
+.DS_Store

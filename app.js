@@ -2,6 +2,7 @@
 {
 'use strict';
 const S = window.KT_STR || {en:{}};
+const SEED = window.KTSeed, PR = window.KTPrompts, DATA = window.KTData;
 const NATIVE = {en:'English', hi:'हिन्दी', kn:'ಕನ್ನಡ'};
 const ENGN = {en:'English', hi:'Hindi', kn:'Kannada'};
 const LOC = {en:'en-IN', hi:'hi-IN', kn:'kn-IN'};
@@ -17,41 +18,33 @@ const sum = a => a.reduce((x, y) => x + y, 0);
 
 /* ---------- state ---------- */
 function startOfDay(d){ const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
-function idFor(ts, n){ const d = new Date(ts); return 'KT-' + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') + '-' + String(n).padStart(4, '0'); }
-function lastDry(){ const d = startOfDay(new Date()); for (let i = 0; i < 7 && ![2, 5].includes(d.getDay()); i++) d.setDate(d.getDate() - 1); return d; }
+/* Device settings and a cached copy of this citizen's data. The data itself lives in the backend (see data.js). */
 function fresh(){
-  const now = Date.now();
-  const a = now - 3 * DAY - 4 * 3600000, b = now - 5 * 3600000;
-  const dry = lastDry(), rem = new Date(dry); rem.setDate(rem.getDate() - 2); rem.setHours(18, 0, 0, 0);
   return {
-    lang:null, mode:'light', size:0, readAloud:true, logged:false,
-    user:{name:'', phone:'', address:'No. 24, 3rd Cross, Ideal Homes Township, RR Nagar, Bengaluru 560098', street:'3rd Cross'},
-    complaints:[
-      {id:idFor(b, 431), cat:'staff', placeKey:'m_c2', place:'', details:'', proof:null, filedAt:b, fixed:1, notified:1},
-      {id:idFor(a, 387), cat:'dumping', placeKey:'m_c4', place:'', details:'', proof:'photo', filedAt:a, fixed:3, notified:3}
-    ],
-    notifs:[
-      {tk:'nt_status_t', bk:'nt_status_b', v:{id:idFor(b, 431), status:'@st_assigned'}, at:b + 3600000, kind:'app', icon:'flag', read:true},
-      {tk:'nt_status_t', bk:'nt_status_b', v:{id:idFor(a, 387), status:'@st_resolved'}, at:a + 7 * 3600000, kind:'app', icon:'check', read:true},
-      {tk:'nt_2days_t', bk:'nt_2days_b', v:{day:'@d:' + dry.getTime()}, at:rem.getTime(), kind:'app', icon:'clock', read:true}
-    ],
-    sales:[{at:now - 12 * DAY, kg:9, amt:118, paid:true}],
-    missed:{count:0, mine:false, alertedAt:0},
-    prefs:{two:true, start:true, five:true, via:'app'},
-    seq:452
+    v:2, lang:null, mode:'light', size:0, readAloud:true, logged:false,
+    user:{name:'', phone:'', address:SEED.DEFAULT_ADDRESS, street:SEED.DEFAULT_STREET},
+    complaints:[], notifs:[], sales:[], missed:{count:0, mine:false, alertedAt:0},
+    prefs:Object.assign({}, SEED.DEFAULT_PREFS), spots:[], mapReports:[], route:null, pickup:null, sched:{dryDays:SEED.WARD.dryDays}, bkSeen:''
   };
 }
 let st = fresh();
-try { const raw = localStorage.getItem(KEY); if (raw) st = Object.assign(fresh(), JSON.parse(raw)); } catch (e) {}
+try {
+  const raw = JSON.parse(localStorage.getItem(KEY) || 'null');
+  if (raw && raw.v === 2) st = Object.assign(fresh(), raw);
+  else if (raw) st = Object.assign(fresh(), {lang:raw.lang || null, mode:raw.mode || 'light', size:raw.size || 0, readAloud:raw.readAloud !== false});
+} catch (e) {}
 function save(){ try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} }
+let skew = 0;
+const now = () => Date.now() + skew;
+const spots = () => (st.spots && st.spots.length) ? st.spots : SEED.SPOTS;
 
-const freshRF = () => ({cat:null, file:null, url:'', video:false, ai:null, placeMode:'home', place:'', who:'unknown', whoId:'', details:'', confirm:false, errs:{}, sentId:null});
+const freshRF = () => ({cat:null, file:null, url:'', video:false, ai:null, placeMode:'home', place:'', spotId:null, who:'unknown', whoId:'', details:'', confirm:false, errs:{}, sentId:null, sending:false});
 const freshBK = () => ({type:null, aiType:null, kg:0, veh:'auto', aiVeh:null, when:'now', addr:st.user.address, phase:'form', t1:0, otp:'', price:0, file:null, url:'', ai:null, est:null});
 const freshSell = () => ({q:{news:0, card:0, pet:0, hard:0, alu:0, books:0}, slot:0, done:null});
 const U = {tab:'home', stack:[], repTab:'new', rf:freshRF(), bk:freshBK(), sell:freshSell(),
   chat:[], chatDraft:'', chatBusy:false, cb:{text:'', phase:'form', result:null, err:''},
   login:{step:'phone', phone:'', otp:'', err:''}, mapFilter:'all', spotAI:{}, sheet:null, call:null,
-  route:{run:false, done:false, t0:0, n5:false}, speaking:false, lastView:''};
+  speaking:false, lastView:''};
 
 /* ---------- words ---------- */
 function raw(k){ const L = S[st.lang] || S.en || {}; if (L[k] != null) return L[k]; if (S.en && S.en[k] != null) return S.en[k]; return k; }
@@ -141,57 +134,9 @@ const VEH = 'KA 02 HF 2290', DRIVER = 'Ravi K.';
 const SCREEN_KEY = {report:'svc_report', track:'tab_track', map:'svc_map', book:'svc_book', kasa:'tab_kasa', sell:'svc_sell', callback:'request_call', settings:'settings'};
 const CBMAP = {'missed pickup':'missed', 'illegal dumping':'dumping', 'staff behaviour':'staff', 'billing or payment':'billing', 'app problem':'app', 'other':'other'};
 const CBKEY = {missed:'cat_missed', dumping:'cat_dumping', staff:'cat_staff', billing:'cbc_billing', app:'cbc_app', other:'cat_other'};
-const SPOTS = [
-  {id:'g1', k:'g', x:300, y:100,
-    name:{en:'Dry Waste Collection Centre', hi:'सूखा कचरा संग्रह केंद्र', kn:'ಒಣ ಕಸ ಸಂಗ್ರಹ ಕೇಂದ್ರ'},
-    note:{en:'Give clean, dry paper, cardboard, plastic, metal and glass here.', hi:'साफ़ और सूखा कागज़, गत्ता, प्लास्टिक, धातु और काँच यहाँ दें।', kn:'ಸ್ವಚ್ಛ ಮತ್ತು ಒಣ ಪೇಪರ್, ರಟ್ಟು, ಪ್ಲಾಸ್ಟಿಕ್, ಲೋಹ ಮತ್ತು ಗಾಜನ್ನು ಇಲ್ಲಿ ಕೊಡಿ.'},
-    hours:{en:'8 AM to 5 PM, Monday to Saturday', hi:'सुबह 8 से शाम 5, सोमवार से शनिवार', kn:'ಬೆಳಿಗ್ಗೆ 8 ರಿಂದ ಸಂಜೆ 5, ಸೋಮವಾರದಿಂದ ಶನಿವಾರ'},
-    accepts:{en:'Dry waste and recyclables', hi:'सूखा कचरा और रीसायकल सामान', kn:'ಒಣ ಕಸ ಮತ್ತು ಮರುಬಳಕೆ ವಸ್ತುಗಳು'}},
-  {id:'g2', k:'g', x:238, y:86,
-    name:{en:'Ward office (complaints desk)', hi:'वार्ड कार्यालय (शिकायत डेस्क)', kn:'ವಾರ್ಡ್ ಕಚೇರಿ (ದೂರು ಕೌಂಟರ್)'},
-    note:{en:'The corporation office for your ward. Bring problems the app could not solve.', hi:'आपके वार्ड का निगम कार्यालय। ऐप में हल न हुई समस्याएँ यहाँ लाएँ।', kn:'ನಿಮ್ಮ ವಾರ್ಡ್‌ನ ಪಾಲಿಕೆ ಕಚೇರಿ. ಆ್ಯಪ್‌ನಲ್ಲಿ ಪರಿಹಾರವಾಗದ ಸಮಸ್ಯೆಗಳನ್ನು ಇಲ್ಲಿಗೆ ತನ್ನಿ.'},
-    hours:{en:'10 AM to 5:30 PM, Monday to Saturday', hi:'सुबह 10 से शाम 5:30, सोमवार से शनिवार', kn:'ಬೆಳಿಗ್ಗೆ 10 ರಿಂದ ಸಂಜೆ 5:30, ಸೋಮವಾರದಿಂದ ಶನಿವಾರ'},
-    accepts:{en:'Complaints, bulk-waste registration', hi:'शिकायतें, बल्क कचरा पंजीकरण', kn:'ದೂರುಗಳು, ಬೃಹತ್ ಕಸ ನೋಂದಣಿ'}},
-  {id:'g3', k:'g', x:300, y:444,
-    name:{en:'Bulky and e-waste drop point', hi:'भारी सामान और ई-कचरा केंद्र', kn:'ದೊಡ್ಡ ವಸ್ತು ಮತ್ತು ಇ-ತ್ಯಾಜ್ಯ ಕೇಂದ್ರ'},
-    note:{en:'Old furniture, mattresses and electronics. Or book a pickup from home.', hi:'पुराना फ़र्नीचर, गद्दे और इलेक्ट्रॉनिक सामान। या घर से पिकअप बुक करें।', kn:'ಹಳೆಯ ಪೀಠೋಪಕರಣ, ಹಾಸಿಗೆ ಮತ್ತು ಎಲೆಕ್ಟ್ರಾನಿಕ್ ವಸ್ತುಗಳು. ಅಥವಾ ಮನೆಯಿಂದಲೇ ಪಿಕಪ್ ಬುಕ್ ಮಾಡಿ.'},
-    hours:{en:'Saturdays, 9 AM to 1 PM', hi:'हर शनिवार, सुबह 9 से दोपहर 1', kn:'ಪ್ರತಿ ಶನಿವಾರ, ಬೆಳಿಗ್ಗೆ 9 ರಿಂದ ಮಧ್ಯಾಹ್ನ 1'},
-    accepts:{en:'Furniture, mattresses, e-waste', hi:'फ़र्नीचर, गद्दे, ई-कचरा', kn:'ಪೀಠೋಪಕರಣ, ಹಾಸಿಗೆ, ಇ-ತ್ಯಾಜ್ಯ'}},
-  {id:'r1', k:'r', x:150, y:312, r7:[0, 0, 1, 0, 0, 0, 0],
-    name:{en:'Empty plot, 4th Cross', hi:'खाली प्लॉट, चौथा क्रॉस', kn:'ಖಾಲಿ ನಿವೇಶನ, 4ನೇ ಕ್ರಾಸ್'},
-    note:{en:'Cleaned 3 days ago. Checked every day for 7 days.', hi:'3 दिन पहले साफ़ किया गया। 7 दिन तक रोज़ जाँच होगी।', kn:'3 ದಿನಗಳ ಹಿಂದೆ ಸ್ವಚ್ಛಗೊಳಿಸಲಾಗಿದೆ. 7 ದಿನ ಪ್ರತಿದಿನ ಪರಿಶೀಲನೆ.'},
-    rep:['Early morning: two sacks of cement and brick debris'], facts:'A house is being built on 4th Cross. The builder has not booked any debris pickup.'},
-  {id:'r2', k:'r', x:172, y:50, r7:[1, 0, 1, 0, 1, 0, 0],
-    name:{en:'Footpath near RR Nagar Arch', hi:'आरआर नगर आर्च के पास फुटपाथ', kn:'ಆರ್‌ಆರ್ ನಗರ ಕಮಾನು ಬಳಿಯ ಪಾದಚಾರಿ ಮಾರ್ಗ'},
-    note:{en:'Cleaned and painted last week. Do not dump here.', hi:'पिछले हफ़्ते साफ़ करके रंगा गया। यहाँ कचरा न फेंकें।', kn:'ಕಳೆದ ವಾರ ಸ್ವಚ್ಛಗೊಳಿಸಿ ಬಣ್ಣ ಹಚ್ಚಲಾಗಿದೆ. ಇಲ್ಲಿ ಕಸ ಎಸೆಯಬೇಡಿ.'},
-    rep:['7 PM: tender coconut shells', '8 PM: coconut shells and plastic cups', '7:30 PM: coconut shells'], facts:'A tender coconut seller works near the arch every evening. There is no bin near the stall.'},
-  {id:'r3', k:'r', x:70, y:178, r7:[0, 1, 0, 1, 0, 1, 1],
-    name:{en:'Storm-water drain, 1st Main', hi:'बरसाती नाला, पहला मेन', kn:'ಮಳೆನೀರು ಚರಂಡಿ, 1ನೇ ಮೇನ್'},
-    note:{en:'Waste here blocks the drain and floods the road when it rains.', hi:'यहाँ का कचरा नाला बंद कर देता है और बारिश में सड़क पर पानी भर जाता है।', kn:'ಇಲ್ಲಿನ ಕಸ ಚರಂಡಿಯನ್ನು ಕಟ್ಟಿಸುತ್ತದೆ, ಮಳೆ ಬಂದಾಗ ರಸ್ತೆಯಲ್ಲಿ ನೀರು ನಿಲ್ಲುತ್ತದೆ.'},
-    rep:['9 AM: plastic bags of kitchen waste in the drain', '9:30 AM: bags in the drain', '10 AM: bags thrown into the drain', '9 AM: bags in the drain'], facts:'1st Main is a narrow lane. The garbage auto does not enter it, so residents must carry waste to the main road before 7:30 AM. Many of them are elderly.'},
-  {id:'y1', k:'y', x:140, y:106, r7:[1, 2, 2, 3, 1, 3, 2],
-    name:{en:'Corner near RR Nagar Metro', hi:'आरआर नगर मेट्रो के पास का कोना', kn:'ಆರ್‌ಆರ್ ನಗರ ಮೆಟ್ರೋ ಬಳಿಯ ಮೂಲೆ'},
-    note:{en:'14 reports this week, mostly late at night. Marshal patrol 9 PM to 12 AM.', hi:'इस हफ़्ते 14 शिकायतें, ज़्यादातर देर रात। मार्शल गश्त रात 9 से 12।', kn:'ಈ ವಾರ 14 ದೂರುಗಳು, ಹೆಚ್ಚಾಗಿ ತಡರಾತ್ರಿ. ಮಾರ್ಷಲ್ ಗಸ್ತು ರಾತ್ರಿ 9 ರಿಂದ 12.'},
-    rep:['11:40 PM: four household bags, mixed waste', '12:15 AM: bags dropped from a two-wheeler', '10:50 PM: food waste and paper plates', '11 PM: household bags', '11:30 PM: food waste', '12:30 AM: household bags'], facts:'Eateries near the metro close at 11 PM, but their waste is collected at 7 AM. Many rented rooms nearby; tenants leave for work before the auto comes at 7:30 AM and have nowhere to give waste.'},
-  {id:'y2', k:'y', x:330, y:226, r7:[1, 1, 2, 1, 1, 2, 1],
-    name:{en:'Lane behind the market, 2nd Main', hi:'बाज़ार के पीछे की गली, दूसरा मेन', kn:'ಮಾರುಕಟ್ಟೆ ಹಿಂದಿನ ಓಣಿ, 2ನೇ ಮೇನ್'},
-    note:{en:'9 reports this week, mostly after the shops close.', hi:'इस हफ़्ते 9 शिकायतें, ज़्यादातर दुकानें बंद होने के बाद।', kn:'ಈ ವಾರ 9 ದೂರುಗಳು, ಹೆಚ್ಚಾಗಿ ಅಂಗಡಿಗಳು ಮುಚ್ಚಿದ ನಂತರ.'},
-    rep:['9:40 PM: cardboard boxes', '10 PM: vegetable waste', '10:15 PM: cardboard and plastic wrap', '9:30 PM: vegetable waste'], facts:'Shops close at 9:30 PM but shop waste is collected only at 8 AM. There is no night pickup on 2nd Main.'}
-];
-
-/* ---------- map geometry ---------- */
-function poly(pts){
-  const seg = []; let tot = 0;
-  for (let i = 1; i < pts.length; i++){ const l = Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); seg.push(l); tot += l; }
-  return {pts, seg, tot,
-    at(p){ let d = Math.max(0, Math.min(1, p)) * tot; for (let i = 0; i < seg.length; i++){ if (d <= seg[i] || i === seg.length - 1){ const f = seg[i] ? Math.min(1, d / seg[i]) : 0; return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f]; } d -= seg[i]; } return pts[pts.length - 1]; },
-    pAt(idx){ return sum(seg.slice(0, idx)) / tot; }};
-}
-const RT = poly([[70, 150], [330, 150], [330, 200], [70, 200], [70, 250], [330, 250], [330, 300], [70, 300]]);
-const HOME = [160, 250];
-const HOME_P = (sum(RT.seg.slice(0, 4)) + (HOME[0] - 70)) / RT.tot;
-const BK = poly([[300, 100], [330, 140], [330, 150], [205, 150], [205, 250], [160, 250]]);
-const SIM0 = 425, SIMN = 45, RDUR = 90000, BKDUR = 30000;
+/* ---------- map geometry (shared with the server: shared/seed.js) ---------- */
+const {RT, HOME, HOME_P, BK} = SEED;
+const SIM0 = SEED.ROUTE_START_MIN, SIMN = SEED.ROUTE_MIN, RDUR = SEED.ROUTE_MS, BKDUR = SEED.PICKUP_TRAVEL_MS;
 
 function mapSvg(o){
   o = o || {};
@@ -219,7 +164,8 @@ function mapSvg(o){
   }
   if (o.book) s += `<polyline points="${BK.pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="var(--brand)" stroke-width="3.5" stroke-dasharray="1 7" stroke-linecap="round"/>`;
   if (o.pins){
-    SPOTS.filter(p => !o.filter || o.filter === 'all' || p.k === o.filter).forEach(p => {
+    if (!o.filter || o.filter === 'all') (st.mapReports || []).forEach(m => { if (m.x == null) return; s += `<g class="pin rep" data-act="rep" data-id="${esc(m.id)}" tabindex="0" role="button" aria-label="${esc(tt('rep_title') + ': ' + tt('cat_' + m.cat))}" transform="translate(${(+m.x).toFixed(1)} ${(+m.y).toFixed(1)})"><circle r="13" fill="transparent"/><circle class="pc" r="6.5" fill="var(--rep-pin)" stroke="var(--pin-ring)" stroke-width="2"/></g>`; });
+    spots().filter(p => !o.filter || o.filter === 'all' || p.k === o.filter).forEach(p => {
       const col = p.k === 'g' ? 'var(--green-pin)' : p.k === 'r' ? 'var(--red-pin)' : 'var(--amber-pin)';
       const g = p.k === 'g' ? 'M-4.2 .2l2.8 2.8 5.4-5.8' : p.k === 'r' ? 'M-3.6-3.6l7.2 7.2M3.6-3.6l-7.2 7.2' : 'M0-5v5.2M0 4.2v.4';
       s += `<g class="pin" data-act="spot" data-id="${p.id}" tabindex="0" role="button" aria-label="${esc(L(p.name))}" transform="translate(${p.x} ${p.y})">${p.k === 'y' ? `<circle r="15" fill="none" stroke="${col}" stroke-width="2.5" class="pulse"/>` : ''}<circle r="20" fill="transparent"/><circle class="pc" r="11.5" fill="${col}" stroke="var(--pin-ring)" stroke-width="2.5"/><path d="${g}" stroke="#fff" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>`;
@@ -234,30 +180,37 @@ function mapSvg(o){
 
 /* ---------- route, booking and complaint timing ---------- */
 function routeInfo(){
-  const R = U.route;
-  const p = R.run ? Math.min(1, (Date.now() - R.t0) / RDUR) : (R.done ? 1 : 0);
+  const R = st.route, t = now();
+  const started = !!(R && R.startedAt && R.day === SEED.dayKey(t));
+  const p = started ? Math.max(0, Math.min(1, (t - R.startedAt) / (R.durMs || RDUR))) : 0;
   const [x, y] = RT.at(p);
-  return {run:R.run, done:!R.run && R.done, started:R.run || R.done, p, x, y, eta:Math.max(0, (HOME_P - p) * SIMN), near:Math.abs(p - HOME_P) < 0.02};
+  return {run:started && p < 1, done:started && p >= 1, started, p, x, y, eta:Math.max(0, (HOME_P - p) * SIMN), near:Math.abs(p - HOME_P) < 0.02};
 }
 const STOPS = () => [{k:'m_c1', p:0}, {k:'m_c2', p:RT.pAt(2)}, {k:'m_c3', p:HOME_P, you:true}, {k:'m_c4', p:RT.pAt(6)}, {k:'stop_end', p:1}];
-function bkP(){ const b = U.bk; return b.phase === 'onway' ? Math.min(1, (Date.now() - b.t1) / BKDUR) : (b.phase === 'arrived' || b.phase === 'done') ? 1 : 0; }
-const TH = [0, 8000, 20000, 40000];
-function stepOf(c){ if (c.fixed != null) return c.fixed; const e = Date.now() - c.filedAt; let s = 0; TH.forEach((x, i) => { if (e >= x) s = i; }); return s; }
+function bkP(){ const p = st.pickup; if (!p) return 0; return p.status === 'onway' ? Math.min(1, (now() - (p.onwayAt || now())) / BKDUR) : (p.status === 'arrived' || p.status === 'done') ? 1 : 0; }
+function stepOf(c){ return Math.max(0, Math.min(3, c.step || 0)); }
 const stepKeys = c => c.cat === 'missed' ? ['st_submitted', 'st_alerted', 'st_auto_coming', 'st_resolved'] : ['st_submitted', 'st_assigned', 'st_progress', 'st_resolved'];
-const stepTimes = c => (c.fixed != null ? [0, 3600000, 3 * 3600000, 7 * 3600000] : TH).map(x => c.filedAt + x);
-const checkDays = c => Math.max(0, Math.floor((Date.now() - stepTimes(c)[3]) / DAY));
+function stepTimes(c){ const ts = [c.filedAt]; (c.events || []).forEach(e => { if (e && e.step >= 0 && e.step <= 3) ts[e.step] = e.at; }); return [0, 1, 2, 3].map(i => ts[i] || null); }
+const checkDays = c => c.resolvedAt ? Math.max(0, Math.floor((now() - c.resolvedAt) / DAY)) : 0;
 function placeName(c, en){ return c.placeKey ? (en ? (S.en[c.placeKey] || c.placeKey) : tt(c.placeKey)) : (c.place || ''); }
-const priceFor = kg => kg >= 7 ? 0 : Math.round((7 - kg) * 20);
+const priceFor = SEED.priceFor;
 
 /* ---------- notifications ---------- */
 function rv(v){ const o = {}; Object.keys(v || {}).forEach(k => { const x = v[k]; o[k] = (typeof x === 'string' && x.startsWith('@d:')) ? fDay(Number(x.slice(3))) : (typeof x === 'string' && x.startsWith('@')) ? tt(x.slice(1)) : x; }); return o; }
 function nText(n){ const v = rv(n.v); return [tt(n.tk, v), tt(n.bk, v)]; }
-function notify(tk, bk, v, kind, icon, silent){
-  const n = {tk, bk, v, at:Date.now(), kind:kind || 'app', icon:icon || 'bell', read:false};
-  st.notifs.unshift(n); st.notifs = st.notifs.slice(0, 30); save();
-  if (!silent){ const [a, b] = nText(n); toast(a, b, n.kind, n.icon); }
-  updateBadge();
+/* Notifications are created by the backend (staff updates, route alerts, pickups...). New ones pop up here. */
+const shown = new Set(); let booted = false;
+function showNotif(n){
+  if (n.kind === 'call'){ U.call = {k:n.bk, v:n.v, on:false}; renderOverlay(); return; }
+  const [a, b] = nText(n); toast(a, b, n.kind, n.icon);
 }
+function takeNotifs(list){
+  const neu = [];
+  (list || []).forEach(n => { if (!shown.has(n.id)){ shown.add(n.id); if (booted && !n.read) neu.push(n); } });
+  neu.slice(0, 3).reverse().forEach(showNotif);
+}
+function errText(e){ const c = e && e.code; return c === 'offline' || c === 'unavailable' ? tt('err_offline') : (e && e.message && !/^[a-z_]+$/.test(e.message) && st.lang === 'en') ? e.message : tt('err_offline'); }
+function failToast(e){ console.warn('KasaTrace:', e); toast(tt('save_failed'), errText(e), 'app', 'alert'); }
 function toast(title, body, kind, icon){
   const box = $('#toasts'); if (!box) return;
   const el = document.createElement('div');
@@ -274,11 +227,64 @@ function updateBadge(){
   const n = st.notifs.filter(x => !x.read).length;
   $$('[data-act="notifs"]').forEach(b => { let el = b.querySelector('.badge'); if (!n){ if (el) el.remove(); return; } if (!el){ el = document.createElement('span'); el.className = 'badge'; b.appendChild(el); } el.textContent = n > 9 ? '9+' : String(n); });
 }
-const notifyStep = (c, s) => notify('nt_status_t', 'nt_status_b', {id:c.id, status:'@' + stepKeys(c)[s]}, 'app', s === 3 ? 'check' : 'flag');
-function fiveAlert(){
-  const v = {street:st.user.street}, via = st.prefs.via;
-  notify('nt_5_t', 'nt_5_b', v, via === 'sms' ? 'sms' : 'app', 'truck', via === 'call');
-  if (via === 'call'){ U.call = {k:'nt_5_b', v, on:false}; renderOverlay(); }
+async function fiveAlert(){
+  try { const n = await DATA.call('addNotif', {tk:'nt_5_t', kind:st.prefs.via, icon:'truck'}); shown.add(n.id); st.notifs.unshift(n); save(); showNotif(n); updateBadge(); }
+  catch (e){ failToast(e); }
+}
+
+/* ---------- sync with the backend ---------- */
+let unwatch = null, refreshing = false, again = false, rTimer = null, pendingRender = false, profTimer = null;
+/* Shared data is untrusted: keep only values the screens know how to show. */
+const okId = v => /^[A-Za-z0-9_.:-]{1,40}$/.test(String(v || ''));
+const step3 = v => Math.max(0, Math.min(3, Math.round(+v) || 0));
+function cleanBoot(b){
+  const cat = c => SEED.CATS.includes(c) ? c : 'other';
+  b.complaints = (b.complaints || []).filter(c => okId(c.id)).map(c => Object.assign(c, {cat:cat(c.cat), step:step3(c.step), detailsKey:c.detailsKey === 'missed_auto_detail' ? c.detailsKey : undefined}));
+  b.mapReports = (b.mapReports || []).filter(m => okId(m.id) && isFinite(+m.x) && isFinite(+m.y)).map(m => Object.assign(m, {cat:cat(m.cat), step:step3(m.step), x:+m.x, y:+m.y, spotId:okId(m.spotId) ? m.spotId : null}));
+  b.spots = (b.spots || []).filter(s => okId(s.id) && s.name && typeof s.name === 'object').map(s => Object.assign(s, {k:['g', 'r', 'y'].includes(s.k) ? s.k : 'y', x:+s.x || 0, y:+s.y || 0,
+    r7:(Array.isArray(s.r7) ? s.r7 : []).slice(0, 7).map(n => Math.max(0, +n || 0)), rep:(Array.isArray(s.rep) ? s.rep : []).map(String)}));
+  if (b.pickup){ const p = b.pickup; if (!SEED.WASTE_TYPES.includes(p.type)) p.type = 'dry'; if (!['auto', 'truck'].includes(p.veh)) p.veh = 'auto'; if (!SEED.WHEN.includes(p.when)) p.when = 'now'; }
+  b.notifs = (b.notifs || []).filter(n => n && n.id).map(n => Object.assign(n, {tk:String(n.tk || ''), bk:String(n.bk || ''), kind:['app', 'sms', 'call'].includes(n.kind) ? n.kind : 'app'}));
+  return b;
+}
+function applyBoot(b){
+  b = cleanBoot(b);
+  skew = b.serverNow ? b.serverNow - Date.now() : 0;
+  if (!profTimer) st.user = Object.assign({}, st.user, b.user);
+  st.prefs = Object.assign({}, SEED.DEFAULT_PREFS, b.user.prefs || {});
+  Object.assign(st, {complaints:b.complaints || [], notifs:b.notifs || [], sales:b.sales || [], missed:b.missed || {count:0, mine:false, alertedAt:0},
+    spots:b.spots || [], mapReports:b.mapReports || [], route:b.route || null, pickup:b.pickup || null, sched:b.sched || st.sched});
+  takeNotifs(st.notifs); booted = true; save();
+}
+async function refresh(){
+  if (!st.logged) return;
+  if (refreshing){ again = true; return; }
+  refreshing = true;
+  try { applyBoot(await DATA.call('bootstrap')); softRender(); }
+  catch (e){
+    if (e && (e.code === 'auth' || e.status === 401)){ st.logged = false; stopWatch(); save(); render(); }
+    else console.warn('KasaTrace: could not refresh', e);
+  }
+  refreshing = false;
+  if (again){ again = false; refreshSoon(); }
+}
+function refreshSoon(ms){ clearTimeout(rTimer); rTimer = setTimeout(refresh, ms == null ? 250 : ms); }
+function startWatch(){ stopWatch(); try { unwatch = DATA.api.watch(() => refreshSoon(300)); } catch (e) { unwatch = null; } }
+function stopWatch(){ if (unwatch){ try { unwatch(); } catch (e) {} unwatch = null; } }
+/* Re-draw after new data, but never while someone is typing. */
+function softRender(){
+  const a = document.activeElement;
+  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.closest('#view')){ pendingRender = true; return; }
+  if (cur().v === 'help'){ renderOverlay(); updateBadge(); return; }
+  render();
+}
+document.addEventListener('focusout', () => { if (pendingRender) setTimeout(() => { const a = document.activeElement; if (pendingRender && !(a && /^(INPUT|TEXTAREA)$/.test(a.tagName))){ pendingRender = false; render(); } }, 120); });
+function saveProfileSoon(){
+  clearTimeout(profTimer);
+  profTimer = setTimeout(async () => {
+    try { const u = await DATA.call('saveProfile', {name:st.user.name, address:st.user.address, street:st.user.street}); profTimer = null; st.user = Object.assign({}, st.user, u); save(); }
+    catch (e){ profTimer = null; failToast(e); }
+  }, 700);
 }
 
 /* ---------- AI (Claude through the artifact), read-aloud and dictation ---------- */
@@ -292,6 +298,20 @@ let SAMPLE = null, IMG_OK = false, TTS = null, DICT = null, dictOn = false, dict
   if (DICT){ try { DICT.onPartial(({text}) => dictInto(text, false)); DICT.onFinal(({text}) => dictInto(text, true)); DICT.onState(({state}) => { dictOn = state === 'listening'; refreshMics(); }); } catch (e) { DICT = null; } }
   render();
 })();
+const aiOn = () => !!SAMPLE || !!DATA.ai;
+const aiImg = () => (!!SAMPLE && IMG_OK) || !!DATA.ai;
+/** One AI request: Claude in the hosted page, or the KasaTrace server when it has an API key. */
+async function aiJSON(kind, args, image){
+  if (SAMPLE){
+    const P = kind === 'photo' ? PR.photo(st.lang) : kind === 'weigh' ? PR.weigh(args.type, st.lang) : kind === 'spot' ? PR.spot(args.spot, args.spot.rep, st.lang) : PR.callback(args.text, st.user.street, st.lang);
+    return askJSON(P, image ? {images:[image]} : undefined);
+  }
+  if (DATA.ai){
+    try { return await DATA.call('ai', kind, Object.assign({lang:st.lang || 'en'}, kind === 'spot' ? {id:args.spot.id} : args, image ? {image} : {})); }
+    catch (e){ throw {code:e.code === 'busy' || e.status === 429 ? 'rate_limited' : e.code === 'na' ? 'na' : 'err'}; }
+  }
+  throw {code:'na'};
+}
 const canSpeak = () => st.readAloud && (!!TTS || ('speechSynthesis' in window));
 async function speak(text, mine){
   stopSpeak();
@@ -360,39 +380,21 @@ async function shrink(file){
     return await new Promise(r => c.toBlob(b => r(b || file), 'image/jpeg', 0.85));
   } catch (e) { return file; }
 }
-function photoPrompt(){
-  const Ln = LNAME[st.lang] || 'English';
-  return `You check photos sent as proof in KasaTrace, a waste-complaint app in Bengaluru, India.
-Reply ONLY with JSON, no other text, in this shape:
-{"waste_seen": true or false, "waste_types": ["up to 3 short labels in ${Ln}"], "suggested_category": "dumping" | "person" | "staff" | "missed" | "other", "severity": "low" | "medium" | "high", "summary": "one short sentence in ${Ln} about what is seen", "likely_source": "a short phrase in ${Ln} for the likely kind of source, such as nearby houses, shops or a building site"}
-Categories: dumping = waste dumped in a public place; person = a person or vehicle caught in the act of dumping; staff = collection staff not doing their work; missed = bins or bags left uncollected outside homes; other = anything else.
-Do not identify or describe any person.`;
-}
 function normAI(o){
   o = o || {}; const cats = CATS.map(c => c.k);
   return {waste_seen:o.waste_seen !== false, waste_types:Array.isArray(o.waste_types) ? o.waste_types.slice(0, 3).map(String) : [], suggested_category:cats.includes(o.suggested_category) ? o.suggested_category : 'dumping', severity:['low', 'medium', 'high'].includes(o.severity) ? o.severity : 'medium', summary:String(o.summary || ''), likely_source:String(o.likely_source || '')};
 }
 async function aiPhoto(file){
-  if (!SAMPLE || !IMG_OK){ U.rf.ai = 'na'; render(); return; }
+  if (!aiImg()){ U.rf.ai = 'na'; render(); return; }
   U.rf.ai = 'loading'; render();
   let out;
-  try { const img = await shrink(file); out = normAI(await askJSON(photoPrompt(), {images:[img]})); }
+  try { const img = await shrink(file); out = normAI(await aiJSON('photo', {}, img)); }
   catch (e){ out = (e && e.code === 'rate_limited') ? 'busy' : 'err'; }
   if (U.rf.file !== file) return;
   U.rf.ai = out;
   if (cur().v === 'report' && U.repTab === 'new') render();
 }
 function clearBkFile(){ const b = U.bk; if (b.url){ try { URL.revokeObjectURL(b.url); } catch (e) {} } b.file = null; b.url = ''; }
-const TYPE_EN = {wet:'wet waste (kitchen and food waste)', dry:'dry waste (paper, plastic, cardboard, metal, glass)', garden:'garden waste', bulky:'old furniture or mattresses'};
-function weighPrompt(type){
-  const Ln = LNAME[st.lang] || 'English';
-  return `You estimate waste for a home pickup booking in KasaTrace, a waste app in Bengaluru, India. The citizen does not know the weight, so estimate it from the photo.
-The citizen says this is ${TYPE_EN[type] || 'mixed waste'}. Use that to judge how heavy it is: wet waste is much heavier than dry waste of the same size.
-Reply ONLY with JSON, no other text:
-{"waste_seen": true or false, "items": ["up to 5 short labels in ${Ln}, with a count where useful, such as 3 kitchen waste bags"], "seen_type": "dry" | "wet" | "garden" | "bulky" (what the photo mostly shows), "est_kg": best estimate of the total weight in kg as a number, "min_kg": number, "max_kg": number, "vehicle": "auto" | "truck", "note": "one short sentence in ${Ln} on how you estimated it"}
-Rough weights to guide you: a full bag of wet kitchen waste 3 to 5 kg; a full bag of dry waste such as plastic and packaging 1 to 2 kg; a bundle of newspapers 5 to 8 kg; an empty cardboard box 0.5 to 1 kg; a sack of garden waste 5 to 10 kg; a plastic chair 3 kg; a wooden chair 7 to 10 kg; a mattress 15 to 25 kg; a sofa 30 to 60 kg.
-Types: dry = paper, cardboard, plastic, metal, glass; wet = kitchen and food waste; garden = leaves, branches, grass; bulky = furniture, mattresses and other large items. Choose "truck" for furniture, mattresses or loads over 300 kg, otherwise "auto". Do not identify or describe any person.`;
-}
 function normWeigh(o){
   o = o || {};
   const num = v => { const n = Number(v); return isFinite(n) && n > 0 ? n : 0; };
@@ -408,10 +410,10 @@ function normWeigh(o){
 }
 async function aiWeigh(file){
   const b = U.bk;
-  if (!SAMPLE || !IMG_OK){ b.ai = 'na'; render(); return; }
+  if (!aiImg()){ b.ai = 'na'; render(); return; }
   b.ai = 'loading'; render();
   let out;
-  try { const img = await shrink(file); out = normWeigh(await askJSON(weighPrompt(b.type), {images:[img]})); }
+  try { const img = await shrink(file); out = normWeigh(await aiJSON('weigh', {type:b.type}, img)); }
   catch (e){ out = (e && e.code === 'rate_limited') ? 'busy' : 'err'; }
   if (U.bk !== b || b.file !== file) return;
   if (typeof out === 'string') b.ai = out;
@@ -420,46 +422,34 @@ async function aiWeigh(file){
   if (cur().v === 'book') render();
 }
 async function spotAI(id){
-  const s = SPOTS.find(x => x.id === id); if (!s) return;
-  if (!SAMPLE){ U.spotAI[id] = {err:'na'}; refreshSpotAI(id); return; }
+  const s = spots().find(x => x.id === id); if (!s) return;
+  if (!aiOn()){ U.spotAI[id] = {err:'na'}; refreshSpotAI(id); return; }
   U.spotAI[id] = {loading:true}; refreshSpotAI(id);
-  const Ln = LNAME[st.lang] || 'English';
-  const prompt = `You analyse citizen reports about one garbage spot in Ideal Homes Township, RR Nagar, Bengaluru, for the KasaTrace app. The goal is to find why the spot keeps coming back (the cause, not the culprit) and the practical fix. Do not blame or identify individuals.
-Spot: ${s.name.en} (${s.k === 'r' ? 'cleaned spot, no dumping allowed' : 'watched spot with many complaints'})
-Reports in the last 7 days: ${JSON.stringify(s.rep)}
-Known local facts: ${s.facts}
-Reply ONLY with JSON, written in ${Ln}: {"pattern":"when and what is dumped, one sentence","cause":"the most likely reason, one sentence","fix":"the practical fix and which service should do it, one sentence","confidence":"low" | "medium" | "high"}`;
   try {
-    const out = await askJSON(prompt);
+    const out = await aiJSON('spot', {spot:s});
     U.spotAI[id] = {pattern:String(out.pattern || ''), cause:String(out.cause || ''), fix:String(out.fix || ''), confidence:['low', 'medium', 'high'].includes(out.confidence) ? out.confidence : 'medium'};
-  } catch (e){ U.spotAI[id] = {err:(e && e.code === 'rate_limited') ? 'busy' : 'err'}; }
+  } catch (e){ U.spotAI[id] = {err:(e && e.code === 'rate_limited') ? 'busy' : (e && e.code === 'na') ? 'na' : 'err'}; }
   refreshSpotAI(id);
 }
-function refreshSpotAI(id){ const box = $('#spot-ai'); if (box && U.sheet && U.sheet.id === id){ const s = SPOTS.find(x => x.id === id); box.innerHTML = spotAIBox(s); } }
-function cbPrompt(text){
-  const Ln = LNAME[st.lang] || 'English';
-  return `A citizen using KasaTrace, a waste-management app in RR Nagar, Bengaluru, asked for a call back from the KasaTrace team. Read their message and reply ONLY with JSON:
-{"category": "missed pickup" | "illegal dumping" | "staff behaviour" | "billing or payment" | "app problem" | "other", "urgency": "low" | "medium" | "high", "department": "the team that should handle it, in ${Ln} (for example ward health inspector, collection contractor, KasaTrace support)", "summary": "one or two short sentences in ${Ln}", "advice": "one short sentence in ${Ln} with something the citizen can do now"}
-The citizen's street: ${st.user.street}.
-Message: """${text.slice(0, 1500)}"""`;
-}
+function refreshSpotAI(id){ const box = $('#spot-ai'); if (box && U.sheet && U.sheet.id === id){ const s = spots().find(x => x.id === id); box.innerHTML = spotAIBox(s); } }
 async function cbSend(){
   const C = U.cb, text = C.text.trim();
   if (text.length < 5){ C.err = tt('cb_short'); render(); return; }
   C.err = ''; C.phase = 'loading'; render();
   let r = null;
-  if (SAMPLE){ try { r = await askJSON(cbPrompt(text)); } catch (e) { r = null; } }
-  const id = 'KT-CB-' + String(++st.seq).padStart(4, '0');
-  C.result = r ? {id, cat:CBMAP[String(r.category || '').toLowerCase()] || 'other', urgency:['low', 'medium', 'high'].includes(r.urgency) ? r.urgency : 'medium', dept:String(r.department || ''), summary:String(r.summary || ''), advice:String(r.advice || ''), ai:true}
-    : {id, cat:'other', urgency:'medium', dept:'', summary:text, advice:'', ai:false};
-  C.phase = 'done'; save(); render();
-  notify('nt_cb_t', 'nt_cb_b', {id, phone:fPhone(st.user.phone)}, 'app', 'phone');
+  if (aiOn()){ try { r = await aiJSON('callback', {text, street:st.user.street}); } catch (e) { r = null; } }
+  const ai = r ? {cat:PR.CBMAP[String(r.category || '').toLowerCase()] || 'other', urgency:['low', 'medium', 'high'].includes(r.urgency) ? r.urgency : 'medium', dept:String(r.department || ''), summary:String(r.summary || ''), advice:String(r.advice || '')} : null;
+  try {
+    const cb = await DATA.call('requestCallback', {text, ai});
+    C.result = {id:cb.id, cat:cb.cat, urgency:cb.urgency, dept:cb.dept, summary:cb.summary, advice:cb.advice, ai:cb.ai};
+    C.phase = 'done'; render(); refreshSoon(100);
+  } catch (e){ C.phase = 'form'; render(); failToast(e); }
 }
 
 /* ---------- chatbot ---------- */
 function appData(){
   const r = routeInfo(), base = startOfDay(new Date()), week = [];
-  for (let i = 0; i < 7; i++){ const d = new Date(base); d.setDate(d.getDate() + i); week.push(fmtEN(d) + ': ' + ([2, 5].includes(d.getDay()) ? 'dry and wet waste' : 'wet waste')); }
+  for (let i = 0; i < 7; i++){ const d = new Date(base); d.setDate(d.getDate() + i); week.push(fmtEN(d) + ': ' + (st.sched.dryDays.includes(d.getDay()) ? 'dry and wet waste' : 'wet waste')); }
   return {
     today:fmtEN(new Date()),
     user:{name:st.user.name, street:st.user.street, address:st.user.address},
@@ -470,21 +460,13 @@ function appData(){
     complaints:st.complaints.slice(0, 6).map(c => ({id:c.id, problem:S.en['cat_' + c.cat], place:placeName(c, true), status:S.en[stepKeys(c)[stepOf(c)]]})),
     book_pickup:{how:'The citizen first chooses wet or dry waste (or garden waste, or old furniture and mattresses), then takes a photo of the waste. AI identifies the items, estimates the weight and suggests the vehicle, so nobody needs to weigh anything. Without a photo they can pick a size (small, medium or large). The driver weighs it at pickup and the final price follows the real weight.', price_rule:'Under 7 kg: Rs 20 for each kg short of 7 (5 kg costs Rs 40, 1 kg costs Rs 120). 7 kg or more: free.', vehicles:'auto tipper up to 300 kg; mini truck up to 1,000 kg for furniture', waste_types:'dry, wet, garden, old furniture and mattresses'},
     sell_recyclables:{flow:'the citizen gives, the corporation collects, weighs and pays by UPI, then sells to recycling companies', sample_rates_rs_per_kg:Object.fromEntries(RC.map(x => [S.en['rc_' + x.k], x.rate]))},
-    map_places:SPOTS.map(x => ({name:x.name.en, type:x.k === 'g' ? 'give waste here' : x.k === 'r' ? 'no dumping' : 'watched, many complaints', note:x.note.en, hours:x.hours ? x.hours.en : undefined})),
+    map_places:spots().map(x => ({name:x.name.en, type:x.k === 'g' ? 'give waste here' : x.k === 'r' ? 'no dumping' : 'watched, many complaints', note:x.note.en, hours:x.hours ? x.hours.en : undefined})),
     report_types:'garbage dumped in public; someone dumping (a house, shop, vehicle or unknown person, with photo or video proof seen only by officials); staff not doing their work; garbage auto did not come; something else',
     rules:'Never dump on roads, footpaths, empty plots, lakes or drains. Repeat dumpers can be fined Rs 5,000 to 10,000.',
     app_help:'Bottom tabs: Home, Report, Map, Daily Kasa, Help. Settings (gear icon): language English, Hindi or Kannada; text size; dark mode; read-aloud buttons. The A+ button makes text bigger. The speaker button reads the screen aloud. The microphone button lets you speak instead of typing.'
   };
 }
-function sysPrompt(){
-  return `You are KasaMitra, the friendly helper inside KasaTrace, a waste-management app that connects Bengaluru citizens with the city corporation, waste collectors and recyclers. This demo covers Ideal Homes Township in RR Nagar, Bengaluru.
-Reply in ${LNAME[st.lang] || 'English'} unless the user's latest message is clearly in another language; then reply in that language.
-Users are 18 to 75 years old and many are elderly: use short sentences and simple everyday words, be warm and respectful, and keep replies under 80 words. For how-to questions give at most 4 numbered steps.
-Use only APP DATA for facts about this user, schedules, prices, places and complaints. If something is not in APP DATA, say you are not sure and suggest a call back from the KasaTrace team. Never invent phone numbers. For danger such as fire, injury or medical waste, tell them to call 112.
-If the user wants to do something in the app, end your reply with exactly one tag on its own line, chosen from: [[open:report]] [[open:track]] [[open:map]] [[open:book]] [[open:kasa]] [[open:sell]] [[open:callback]] [[open:settings]]
-Write plain text only: no markdown, no asterisks, no headings.
-APP DATA: ${JSON.stringify(appData())}`;
-}
+const sysPrompt = () => PR.chatSystem(st.lang, appData());
 function buildMsgs(){
   const h = U.chat.filter(m => !m.live && m.text).slice(-12).map(m => ({role:m.role, content:m.text}));
   while (h.length && h[0].role !== 'user') h.shift();
@@ -508,17 +490,22 @@ async function chatSend(text){
   U.chat.push({role:'user', text}); U.chatDraft = '';
   const bot = {role:'assistant', text:'', live:true}; U.chat.push(bot); U.chatBusy = true;
   if (cur().v !== 'help'){ U.tab = 'help'; U.stack = []; render(); } else renderChat();
-  if (!SAMPLE){
+  if (!aiOn()){
     await wait(600);
     const [k, open] = offline(text); bot.text = tt(k); bot.open = open;
   } else {
     try {
-      const res = await SAMPLE(buildMsgs(), {cache:false, onText:({text:x}) => { bot.text = x; updateLive(bot); }});
-      bot.text = (res && res.text) || bot.text;
+      if (SAMPLE){
+        const res = await SAMPLE(buildMsgs(), {cache:false, onText:({text:x}) => { bot.text = x; updateLive(bot); }});
+        bot.text = (res && res.text) || bot.text;
+      } else {
+        const hist = U.chat.filter(m => !m.live && m.text).slice(-12).map(m => ({role:m.role, content:m.text}));
+        bot.text = (await DATA.call('ai', 'chat', {lang:st.lang || 'en', appData:appData(), messages:hist})).text || '';
+      }
     } catch (e){
       const code = e && e.code;
-      if (code === 'not_granted'){ SAMPLE = null; const [k, open] = offline(text); bot.text = tt(k); bot.open = open; }
-      else if (code === 'rate_limited') bot.text = tt('busy');
+      if (code === 'not_granted' || code === 'na'){ SAMPLE = null; DATA.ai = false; const [k, open] = offline(text); bot.text = tt(k); bot.open = open; }
+      else if (code === 'rate_limited' || code === 'busy' || (e && e.status === 429)) bot.text = tt('busy');
       else bot.text = (e && e.text) ? e.text : tt('chat_err');
     }
     const m = /\[\[open:(\w+)\]\]/.exec(bot.text || ''); if (m && SCREEN_KEY[m[1]]) bot.open = m[1];
@@ -630,7 +617,7 @@ function vReportNew(){
 ${whoSection(R)}
 <section><label class="lbl" for="rf-details">4 · ${t('details_label')}</label><div class="ta-wrap"><textarea id="rf-details" class="field" rows="4" data-bind="rf.details" placeholder="${esc(tt('details_ph'))}">${esc(R.details)}</textarea>${micBtn('rf-details')}</div></section>
 <label class="check"><input type="checkbox" data-change="rf-confirm"${R.confirm ? ' checked' : ''}><span>${t('confirm_true')}</span></label>${E.confirm ? `<p class="err">${t('confirm_needed')}</p>` : ''}
-<button class="btn" data-act="rf-submit">${ic('send')}${t('submit_report')}</button>
+<button class="btn" data-act="rf-submit"${R.sending ? ' disabled' : ''}>${R.sending ? spin() + t('sending') : ic('send') + t('submit_report')}</button>
 ${cbCard()}`;
 }
 function vTracker(){ return `<p class="note">${t('demo_speed')}</p><div class="col">${st.complaints.map(cRow).join('') || `<p class="sub">${t('no_complaints')}</p>`}</div>${cbCard()}`; }
@@ -638,18 +625,18 @@ function vComplaint(id){
   const c = st.complaints.find(x => x.id === id);
   if (!c) return `<p class="sub">${t('no_complaints')}</p>`;
   const s = stepOf(c), ks = stepKeys(c), ts = stepTimes(c), cd = checkDays(c);
-  return `<section class="card"><div class="sec-row"><span class="st s${s}">${t(ks[s])}</span><span class="note">${esc(c.id)}</span></div><h2 class="t">${t('cat_' + c.cat)}</h2><p class="addr">${ic('pin')}<span>${esc(placeName(c))}</span></p>${c.details ? `<p>${esc(c.details)}</p>` : ''}${c.whoId ? `<p class="sub">${t('who_label_short')}: ${esc(c.whoId)}</p>` : ''}${c.proof ? `<p class="sub">${ic('camera')} ${t(c.proof === 'video' ? 'video_attached' : 'photo_attached')} · ${t('officials_only')}</p>` : ''}${c.ai && c.ai.summary ? `<div class="ai"><h4>${ic('spark')}${t('ai_check_title')}</h4><p>${esc(c.ai.summary)}</p></div>` : ''}<p class="note">${t('filed_on')}: ${esc(fWhen(c.filedAt))}</p></section>
-<section class="card"><h3 class="sec">${t('progress_title')}</h3><ol class="tl">${ks.map((k, i) => `<li class="${i < s || (i === 3 && s === 3) ? 'done' : i === s ? 'now' : ''}"><b>${t(k)}</b><small>${i <= s ? esc(fWhen(ts[i])) : t('waiting')}</small>${i === 1 && s >= 1 ? `<small>${t(c.cat === 'missed' ? 'contractor_line' : 'officer_line')}</small>` : ''}</li>`).join('')}${s === 3 ? `<li class="${cd >= 7 ? 'done' : 'now'}"><b>${t('st_check')}</b><small>${t('check_line', {n:Math.min(7, cd)})}</small></li>` : ''}</ol>${c.live && s < 3 ? `<p class="note">${t('demo_speed')}</p>` : ''}</section>`;
+  return `<section class="card"><div class="sec-row"><span class="st s${s}">${t(ks[s])}</span><span class="note">${esc(c.id)}</span></div><h2 class="t">${t('cat_' + c.cat)}</h2><p class="addr">${ic('pin')}<span>${esc(placeName(c))}</span></p>${c.detailsKey ? `<p>${t(c.detailsKey, c.detailsV || {})}</p>` : c.details ? `<p>${esc(c.details)}</p>` : ''}${c.whoId ? `<p class="sub">${t('who_label_short')}: ${esc(c.whoId)}</p>` : ''}${c.proof ? `<p class="sub">${ic('camera')} ${t(c.proof === 'video' ? 'video_attached' : 'photo_attached')} · ${t('officials_only')}</p>` : ''}${c.ai && c.ai.summary ? `<div class="ai"><h4>${ic('spark')}${t('ai_check_title')}</h4><p>${esc(c.ai.summary)}</p></div>` : ''}<p class="note">${t('filed_on')}: ${esc(fWhen(c.filedAt))}</p></section>
+<section class="card"><h3 class="sec">${t('progress_title')}</h3><ol class="tl">${ks.map((k, i) => `<li class="${i < s || (i === 3 && s === 3) ? 'done' : i === s ? 'now' : ''}"><b>${t(k)}</b><small>${i <= s ? (ts[i] ? esc(fWhen(ts[i])) : '') : t('waiting')}</small>${i === 1 && s >= 1 ? `<small>${t(c.cat === 'missed' ? 'contractor_line' : 'officer_line')}</small>` : ''}</li>`).join('')}${s === 3 ? `<li class="${cd >= 7 ? 'done' : 'now'}"><b>${t('st_check')}</b><small>${t('check_line', {n:Math.min(7, cd)})}</small></li>` : ''}</ol>${!c.demo && s < 3 ? `<p class="note">${t('demo_speed')}</p>` : ''}</section>`;
 }
 function spotLine(s){ return s.k === 'g' ? L(s.hours) : tt('reports_7d', {n:sum(s.r7)}); }
 function vMap(){
   const F = U.mapFilter, fl = [['all', 'filter_all'], ['g', 'legend_green'], ['r', 'legend_red'], ['y', 'legend_yellow']];
   return `<div class="chips filt">${fl.map(([k, key]) => `<button class="chip ${F === k ? 'on' : ''}" data-act="filter" data-v="${k}" aria-pressed="${F === k}">${k === 'all' ? '' : `<span class="dot ${k}"></span>`}${t(key)}</button>`).join('')}</div>
 <div class="mapbox">${mapSvg({pins:true, filter:F, amber:!!st.missed.alertedAt})}</div>
-<div class="legend"><span><i class="dot g"></i>${t('legend_green')}</span><span><i class="dot r"></i>${t('legend_red')}</span><span><i class="dot y"></i>${t('legend_yellow')}</span><span><i class="dot you"></i>${t('legend_you')}</span></div>
+<div class="legend"><span><i class="dot g"></i>${t('legend_green')}</span><span><i class="dot r"></i>${t('legend_red')}</span><span><i class="dot y"></i>${t('legend_yellow')}</span><span><i class="dot you"></i>${t('legend_you')}</span>${(st.mapReports || []).length ? `<span><i class="dot rep"></i>${t('legend_reports')}</span>` : ''}</div>
 <p class="note">${t('map_note')}</p>
 <section class="card caution"><b>${ic('alert')}${t('caution_title')}</b><p class="sub">${t('caution_body')}</p></section>
-<section><h3 class="sec">${t('places_title')}</h3><div class="col mt">${SPOTS.filter(s => F === 'all' || s.k === F).map(s => `<button class="place" data-act="spot" data-id="${s.id}"><span class="dot ${s.k}"></span><span class="grow"><b>${esc(L(s.name))}</b><small>${esc(spotLine(s))}</small></span>${ic('right')}</button>`).join('')}</div></section>`;
+<section><h3 class="sec">${t('places_title')}</h3><div class="col mt">${spots().filter(s => F === 'all' || s.k === F).map(s => `<button class="place" data-act="spot" data-id="${s.id}"><span class="dot ${s.k}"></span><span class="grow"><b>${esc(L(s.name))}</b><small>${esc(spotLine(s))}</small></span>${ic('right')}</button>`).join('')}</div></section>`;
 }
 function bars(r7, k){
   const mx = Math.max(1, ...r7), d0 = startOfDay(new Date());
@@ -662,12 +649,21 @@ function spotAIBox(s){
   return `<div class="ai"><h4>${ic('spark')}${t('ai_result_t')}</h4><dl class="facts ai-f"><dt>${t('ai_pattern')}</dt><dd>${esc(a.pattern)}</dd><dt>${t('ai_cause')}</dt><dd>${esc(a.cause)}</dd><dt>${t('ai_fix')}</dt><dd>${esc(a.fix)}</dd></dl><p class="note mt">${t('ai_conf')}: ${t('sev_' + a.confidence)}</p></div>`;
 }
 function sheetSpot(id){
-  const s = SPOTS.find(x => x.id === id); if (!s) return '';
+  const s = spots().find(x => x.id === id); if (!s) return '';
   const KIND = {g:'legend_green', r:'legend_red', y:'legend_yellow'};
   let body = `<p>${esc(L(s.note))}</p>`;
   if (s.k === 'g') body += `<dl class="facts"><dt>${t('open_hours')}</dt><dd>${esc(L(s.hours))}</dd><dt>${t('accepts')}</dt><dd>${esc(L(s.accepts))}</dd></dl><button class="btn soft" data-act="open" data-v="book">${ic('truck')}${t('svc_book')}</button>`;
   else body += `<div><p class="lbl">${t('reports_7d', {n:sum(s.r7)})}</p>${bars(s.r7, s.k)}</div><div id="spot-ai">${spotAIBox(s)}</div><button class="btn" data-act="spot-ai" data-id="${s.id}">${ic('spark')}${t('analyze_ai')}</button><button class="btn ghost" data-act="spot-report" data-id="${s.id}">${ic('flag')}${t('report_here')}</button>`;
   return `<div class="grab"></div><div class="sh-head"><span class="dot lg ${s.k}"></span><div class="grow"><h3>${esc(L(s.name))}</h3><span class="kind ${s.k}">${t(KIND[s.k])}</span></div><button class="ibtn" data-act="close" aria-label="${esc(tt('close'))}">${ic('x')}</button></div>${body}`;
+}
+function sheetReport(id){
+  const m = (st.mapReports || []).find(x => x.id === id); if (!m) return '';
+  const ks = SEED.stepKeys(m.cat), sp = m.spotId && spots().find(x => x.id === m.spotId);
+  const place = m.placeKey ? tt(m.placeKey) : sp ? L(sp.name) : m.place;
+  return `<div class="grab"></div><div class="sh-head"><span class="dot lg rep"></span><div class="grow"><h3>${t('cat_' + m.cat)}</h3><span class="kind">${t('rep_title')}</span></div><button class="ibtn" data-act="close" aria-label="${esc(tt('close'))}">${ic('x')}</button></div>
+<p class="addr">${ic('pin')}<span>${esc(place)}</span></p>${m.summary ? `<div class="ai"><h4>${ic('spark')}${t('ai_check_title')}</h4><p>${esc(m.summary)}</p></div>` : ''}
+<dl class="facts"><dt>${t('filed_on')}</dt><dd>${esc(fWhen(m.at))}</dd></dl><p><span class="st s${m.step}">${t(ks[m.step] || ks[0])}</span></p>
+<p class="privacy">${ic('shield')}<span>${t('rep_private')}</span></p>${sp ? `<button class="btn soft" data-act="spot" data-id="${esc(sp.id)}">${ic('map')}${esc(L(sp.name))}</button>` : ''}`;
 }
 function sheetNotifs(){
   const list = st.notifs.slice().sort((a, b) => b.at - a.at).map(n => { const [a, b] = nText(n); return `<li class="nt ${n.read ? '' : 'unread'}"><span class="tic">${ic(n.kind === 'sms' ? 'chat' : (n.icon || 'bell'))}</span><div><b>${esc(a)}</b><span>${esc(b)}</span><small>${esc(fWhen(n.at))}${n.kind === 'sms' ? ' · SMS' : ''}</small></div></li>`; }).join('');
@@ -691,7 +687,7 @@ function weekRows(){
   const base = startOfDay(new Date()); let h = '';
   for (let i = 0; i < 7; i++){
     const d = new Date(base); d.setDate(d.getDate() + i);
-    const dry = [2, 5].includes(d.getDay()), rem = new Date(d); rem.setDate(rem.getDate() - 2);
+    const dry = st.sched.dryDays.includes(d.getDay()), rem = new Date(d); rem.setDate(rem.getDate() - 2);
     h += `<div class="wk${i === 0 ? ' today' : ''}"><div class="wk-d"><b>${esc(fDow(d))}</b><small>${esc(fDM(d))}</small></div><div class="grow"><b>${t(dry ? 'sched_dry' : 'sched_wet')}</b><small>${t('usual_slot')}</small></div>${dry ? `<span class="st s3">${ic('bell')}${i >= 2 ? t('rem_on', {date:fDM(rem)}) : t('rem_sent')}</span>` : ''}</div>`;
   }
   return h;
@@ -708,11 +704,17 @@ ${missedCard(false)}
 <section class="card"><h3 class="sec">${t('notify_title')}</h3><div>${swRow('n_two_days', st.prefs.two, 'pref', 'two')}${swRow('n_start', st.prefs.start, 'pref', 'start')}${swRow('n_5min', st.prefs.five, 'pref', 'five')}</div><p class="lbl">${t('via')}</p><div class="seg">${['app', 'sms', 'call'].map(v => `<button class="${st.prefs.via === v ? 'on' : ''}" data-act="via" data-v="${v}" aria-pressed="${st.prefs.via === v}">${t('via_' + v)}</button>`).join('')}</div><button class="btn ghost" data-act="test-alert">${ic('bell')}${t('test_alert')}</button><p class="note">${t('n_sim_note')}</p></section>`;
 }
 function bkFacts(b){ return `<dl class="facts"><dt>${t('waste_type')}</dt><dd>${t('wt_' + b.type)} · ${t('bk_about_kg', {n:b.kg})}</dd><dt>${t('price')}</dt><dd>${b.price ? inr(b.price) : t('free')}</dd><dt>${t('pickup_from')}</dt><dd>${esc(b.addr)}</dd></dl>`; }
+/* A booking as the tracker shows it: the backend record, with the driver's weight once known. */
+function bkTrack(p){
+  const kg = p.finalKg != null ? p.finalKg : (p.est ? p.est.kg : 0), price = p.finalPrice != null ? p.finalPrice : p.price;
+  return {phase:p.status, when:p.when, veh:p.veh, otp:p.otp, type:p.type, kg, price, addr:p.addr, driver:p.driver || SEED.DRIVERS[p.veh] || SEED.DRIVERS.auto};
+}
+const curPickup = () => { const p = st.pickup; return p && p.status !== 'cancelled' && p.id !== st.bkSeen ? p : null; };
 function vBookTrack(){
-  const b = U.bk;
+  const b = bkTrack(curPickup()), dv = b.driver;
   if (b.phase === 'scheduled') return `<section class="card done-card"><div class="done-ic">${ic('check')}</div><h2 class="t">${t('bk_sched_t')}</h2><p>${t('bk_sched_b', {slot:tt('when_' + b.when)})}</p></section><section class="card">${bkFacts(b)}${b.price ? `<p class="note">${t('pay_note', {amt:inr(b.price)})}</p>` : ''}</section><button class="btn" data-act="bk-new">${t('book_again')}</button>`;
-  const head = {finding:t('finding'), onway:t('on_way', {name:'Manjunath R.'}), arrived:t('arrived'), done:t('picked')}[b.phase];
-  return `<section class="card"><div class="sec-row"><h3 class="sec">${head}</h3>${b.phase === 'finding' ? spin() : ''}</div>${b.phase === 'onway' ? `<p class="eta" id="bk-eta">${t('eta_min', {n:Math.max(1, Math.ceil((1 - bkP()) * 12))})}</p>` : ''}<div class="mapbox">${mapSvg({book:true})}</div>${b.phase !== 'finding' ? `<div class="driver"><span class="dav">${ic('user')}</span><div class="grow"><b>Manjunath R.</b><small>${t('veh_' + b.veh)} · KA 02 AB 4821</small></div></div><p class="sub">${t('driver_phone')}: +91 90000 00000 (${t('demo')})</p>` : ''}${b.phase === 'arrived' ? `<div class="otpbox">${t('share_otp')}<b>${esc(b.otp)}</b></div><button class="btn" data-act="bk-handover">${ic('check')}${t('handed_over')}</button>` : ''}${b.phase === 'done' ? `<div class="done-ic">${ic('check')}</div>` : ''}</section>
+  const head = {finding:t('finding'), onway:t('on_way', {name:dv.name}), arrived:t('arrived'), done:t('picked')}[b.phase];
+  return `<section class="card"><div class="sec-row"><h3 class="sec">${head}</h3>${b.phase === 'finding' ? spin() : ''}</div>${b.phase === 'onway' ? `<p class="eta" id="bk-eta">${t('eta_min', {n:Math.max(1, Math.ceil((1 - bkP()) * 12))})}</p>` : ''}<div class="mapbox">${mapSvg({book:true})}</div>${b.phase !== 'finding' ? `<div class="driver"><span class="dav">${ic('user')}</span><div class="grow"><b>${esc(dv.name)}</b><small>${t('veh_' + b.veh)} · ${esc(dv.vehicleNo)}</small></div></div><p class="sub">${t('driver_phone')}: ${esc(dv.phone)} (${t('demo')})</p>` : ''}${b.phase === 'arrived' ? `<div class="otpbox">${t('share_otp')}<b>${esc(b.otp)}</b></div><button class="btn" data-act="bk-handover">${ic('check')}${t('handed_over')}</button>` : ''}${b.phase === 'done' ? `<div class="done-ic">${ic('check')}</div>` : ''}</section>
 <section class="card">${bkFacts(b)}${b.price && b.phase !== 'done' ? `<p class="note">${t('pay_note', {amt:inr(b.price)})}</p>` : ''}</section>
 ${b.phase === 'done' ? `<button class="btn" data-act="bk-new">${t('book_again')}</button>` : `<button class="btn ghost" data-act="bk-cancel">${t('cancel')}</button>`}`;
 }
@@ -720,7 +722,8 @@ function sizePicker(b, msgKey){
   return `<div class="ai"><p>${t(msgKey)}</p><div class="col mt">${['s', 'm', 'l'].map(k => `<button class="opt ${b.est && b.est.size === k ? 'on' : ''}" data-act="bk-size" data-v="${k}" aria-pressed="${!!(b.est && b.est.size === k)}"><span class="oi">${ic(k === 'l' ? 'sofa' : 'bag')}</span><span><b>${t('bsz_' + k)}</b><small>${t('bk_about_kg', {n:SIZE_EST[k].kg})}</small></span></button>`).join('')}</div></div>`;
 }
 function vBook(){
-  const b = U.bk; if (b.phase !== 'form') return vBookTrack();
+  if (curPickup()) return vBookTrack();
+  const b = U.bk;
   const e = b.est, p = e ? priceFor(e.kg) : 0;
   const photo = b.url
     ? `<div class="preview"><img src="${b.url}" alt="${esc(tt('bk_photo_t'))}"><button class="ibtn" data-act="bk-clear" aria-label="${esc(tt('bk_retake'))}">${ic('x')}</button></div>`
@@ -739,19 +742,19 @@ function vBook(){
 ${b.type ? `<section><p class="lbl">2 · ${t('bk_photo_t')}</p>${photo}${mid}</section>${estHtml}` : `<p class="note">${t('bk_kind_first')}</p>`}
 <section><p class="lbl">${t('when')}</p><div class="chips">${['now', 'eve', 'tmr'].map(w => `<button class="chip ${b.when === w ? 'on' : ''}" data-act="bk-when" data-v="${w}">${t('when_' + w)}</button>`).join('')}</div></section>
 <section><label class="lbl" for="bk-addr">${t('pickup_from')}</label><textarea id="bk-addr" class="field" rows="2" data-bind="bk.addr">${esc(b.addr)}</textarea></section>
-${b.type && !e ? `<p class="note">${t('bk_need_photo')}</p>` : ''}<button class="btn" data-act="bk-confirm"${e && b.type ? '' : ' disabled'}>${ic('check')}${t('confirm_booking')}${e ? ' · ' + (p ? inr(p) : t('free')) : ''}</button>`;
+${b.type && !e ? `<p class="note">${t('bk_need_photo')}</p>` : ''}<button class="btn" data-act="bk-confirm"${e && b.type && !b.busy ? '' : ' disabled'}>${ic('check')}${t('confirm_booking')}${e ? ' · ' + (p ? inr(p) : t('free')) : ''}</button>`;
 }
 function sellSlots(){ const a = []; for (let i = 1; i <= 3; i++){ const d = startOfDay(new Date()); d.setDate(d.getDate() + i); d.setHours(9, 0, 0, 0); a.push(d.getTime()); } return a; }
 function vSell(){
   const s = U.sell;
   if (s.done) return `<section class="card done-card"><div class="done-ic">${ic('check')}</div><h2 class="t">${t('sell_done')}</h2><p>${t('sell_done_l', {date:fDay(s.done.slot), time:tt('slot_time')})}</p><p class="amt">${inr(s.done.amt)}</p><p class="sub">${t('total_kg', {n:s.done.kg})} · ${t('sell_done_d')}</p><button class="btn" data-act="sell-new">${t('done')}</button></section>`;
-  const kg = sum(RC.map(r => s.q[r.k])), amt = sum(RC.map(r => s.q[r.k] * r.rate)), sold = sum(st.sales.map(x => x.kg));
+  const kg = sum(RC.map(r => s.q[r.k])), amt = sum(RC.map(r => s.q[r.k] * r.rate)), sold = sum(st.sales.map(x => x.finalKg != null ? x.finalKg : x.kg));
   return `<section class="card"><div class="flow"><div><span class="fi">${ic('user')}</span>${t('how_1')}</div>${ic('right')}<div><span class="fi">${ic('truck')}</span>${t('how_2')}</div>${ic('right')}<div><span class="fi">${ic('recycle')}</span>${t('how_3')}</div></div><p class="sub">${t('sell_lead')}</p></section>
 <section class="card"><div class="sec-row"><h3 class="sec">${t('rates_title')}</h3><span class="note">${t('sample_rates')}</span></div><div>${RC.map(r => `<div class="rc"><div class="grow"><b>${t('rc_' + r.k)}</b><small>${inr(r.rate)}${t('per_kg')}</small></div><div class="ms"><button data-act="sell-q" data-k="${r.k}" data-v="-1" aria-label="${esc(tt('less'))}">${ic('minus')}</button><span>${s.q[r.k]} ${t('kg')}</span><button data-act="sell-q" data-k="${r.k}" data-v="1" aria-label="${esc(tt('more'))}">${ic('plus')}</button></div></div>`).join('')}</div></section>
 <div class="est"><div><span>${t('you_get')}</span><small>${t('total_kg', {n:kg})}</small></div><b>${inr(amt)}</b></div>
 <section><p class="lbl">${t('sell_slot')}</p><div class="chips">${sellSlots().map((ts, i) => `<button class="chip ${s.slot === i ? 'on' : ''}" data-act="sell-slot" data-v="${i}">${esc(fDay(ts))}, ${t('slot_time')}</button>`).join('')}</div></section>
-<button class="btn" data-act="sell-confirm"${kg ? '' : ' disabled'}>${ic('check')}${t('schedule_pickup')}</button>${kg ? '' : `<p class="note">${t('add_items')}</p>`}
-<section class="card"><h3 class="sec">${t('past_sales')}</h3><div>${st.sales.map(x => `<div class="sale"><span>${esc(fDM(x.slot || x.at))} · ${x.kg} ${t('kg')}</span><b>${inr(x.amt)} · ${t(x.paid ? 'paid' : 'booked')}</b></div>`).join('')}</div><p class="note">${t('diverted', {n:sold})}</p></section>`;
+<button class="btn" data-act="sell-confirm"${kg && !s.busy ? '' : ' disabled'}>${ic('check')}${t('schedule_pickup')}</button>${kg ? '' : `<p class="note">${t('add_items')}</p>`}
+<section class="card"><h3 class="sec">${t('past_sales')}</h3><div>${st.sales.map(x => `<div class="sale"><span>${esc(fDM(x.slot || x.at))} · ${x.kg} ${t('kg')}</span><b>${inr(x.finalAmt != null ? x.finalAmt : x.amt)} · ${t(x.status === 'paid' || x.paid ? 'paid' : 'booked')}</b></div>`).join('')}</div><p class="note">${t('diverted', {n:sold})}</p></section>`;
 }
 function vSettings(){
   return `<section class="card"><h3 class="sec">${t('profile')}</h3><div><label class="lbl" for="s-name">${t('name_label')}</label><input id="s-name" class="field" data-bind="st.user.name" value="${esc(st.user.name)}"></div><div><label class="lbl" for="s-addr">${t('address_label')}</label><textarea id="s-addr" class="field" rows="3" data-bind="st.user.address">${esc(st.user.address)}</textarea></div><div><label class="lbl" for="s-street">${t('street_label')}</label><input id="s-street" class="field" data-bind="st.user.street" value="${esc(st.user.street)}"></div><p class="sub">${t('phone_label')}: +91 ${esc(fPhone(st.user.phone))}</p></section>
@@ -778,7 +781,7 @@ function vCallback(){
 <p class="note">${t('cb_note')}</p>`;
 }
 function vHelp(){
-  return `<main class="chat" id="screen"><div class="chat-strip${SAMPLE ? '' : ' off'}" data-noread>${SAMPLE ? ic('spark') + t('chat_sub') : ic('alert') + t('ai_offline')}</div>
+  return `<main class="chat" id="screen"><div class="chat-strip${aiOn() ? '' : ' off'}" data-noread>${aiOn() ? ic('spark') + t('chat_sub') : ic('alert') + t('ai_offline')}</div>
 <div class="msgs" id="msgs" aria-live="polite">${helloHtml()}${U.chat.map(msgHtml).join('')}${U.chat.length ? '' : sugg()}</div>
 <div class="cb-link"><button class="linkbtn" data-act="open" data-v="callback">${ic('phone')}${t('chat_callback')}</button></div>
 <form class="composer" data-form="chat">${micBtn('chat-in')}<textarea id="chat-in" rows="1" data-bind="chatDraft" placeholder="${esc(tt('chat_ph'))}" aria-label="${esc(tt('chat_ph'))}">${esc(U.chatDraft)}</textarea><button class="ibtn send" type="submit" aria-label="${esc(tt('send'))}"${U.chatBusy ? ' disabled' : ''}>${ic('send')}</button></form></main>`;
@@ -804,7 +807,7 @@ function callHtml(){
 function renderOverlay(){
   const o = $('#ovl'); if (!o) return;
   let h = '';
-  if (U.sheet && st.logged) h += `<div class="scrim" data-scrim="1"><div class="sheet" role="dialog" aria-modal="true">${U.sheet.type === 'spot' ? sheetSpot(U.sheet.id) : sheetNotifs()}</div></div>`;
+  if (U.sheet && st.logged) h += `<div class="scrim" data-scrim="1"><div class="sheet" role="dialog" aria-modal="true">${U.sheet.type === 'spot' ? sheetSpot(U.sheet.id) : U.sheet.type === 'rep' ? sheetReport(U.sheet.id) : sheetNotifs()}</div></div>`;
   if (U.call) h += callHtml();
   o.innerHTML = h;
 }
@@ -830,7 +833,7 @@ const focusSoon = sel => setTimeout(() => { const e = $(sel); if (e) e.focus(); 
 /* ---------- actions ---------- */
 function setPath(o, p, v){ const ks = p.split('.'); let x = o; for (let i = 0; i < ks.length - 1; i++) x = x[ks[i]]; x[ks[ks.length - 1]] = v; }
 function setBind(p, v){
-  if (p.startsWith('st.')){ setPath(st, p.slice(3), v); save(); if (p === 'st.user.address' && U.bk.phase === 'form') U.bk.addr = v; }
+  if (p.startsWith('st.')){ setPath(st, p.slice(3), v); save(); if (p === 'st.user.address' && U.bk.phase === 'form') U.bk.addr = v; if (st.logged && p.startsWith('st.user.')) saveProfileSoon(); }
   else setPath(U, p, v);
 }
 function openTarget(v){
@@ -841,44 +844,56 @@ function openTarget(v){
   render(); toTop();
 }
 function clearFile(){ const R = U.rf; if (R.url){ try { URL.revokeObjectURL(R.url); } catch (e) {} } R.file = null; R.url = ''; R.video = false; R.ai = null; }
-function submitReport(){
-  const R = U.rf;
+async function submitReport(){
+  const R = U.rf; if (R.sending) return;
   R.errs = {cat:!R.cat, proof:R.cat === 'person' && !R.file, confirm:!R.confirm, place:R.placeMode === 'other' && !R.place.trim()};
   if (Object.values(R.errs).some(Boolean)){ render(); setTimeout(() => { const e = $('.err'); if (e) e.scrollIntoView({block:'center', behavior:'smooth'}); }, 40); return; }
-  const now = Date.now(), id = idFor(now, ++st.seq);
-  const ai = (R.ai && typeof R.ai === 'object') ? {summary:R.ai.summary, types:R.ai.waste_types} : null;
-  st.complaints.unshift({id, cat:R.cat, placeKey:'', place:R.placeMode === 'home' ? st.user.street : R.place.trim(), details:R.details.trim(), who:WHO[R.cat] ? R.who : '', whoId:WHO[R.cat] && R.who !== 'unknown' ? R.whoId.trim() : '', proof:R.file ? (R.video ? 'video' : 'photo') : null, ai, filedAt:now, live:true, notified:0});
-  clearFile(); U.rf = freshRF(); U.rf.sentId = id; save(); render(); toTop();
-  toast(tt('report_sent'), tt('report_sent_d', {id}), 'app', 'check');
+  const ai = (R.ai && typeof R.ai === 'object') ? {summary:R.ai.summary, types:R.ai.waste_types, severity:R.ai.severity} : null;
+  R.sending = true; render();
+  try {
+    const photo = R.file && !R.video ? await shrink(R.file) : null;
+    const c = await DATA.call('fileComplaint', {cat:R.cat, placeMode:R.placeMode, place:R.place.trim(), spotId:R.spotId, details:R.details.trim(), who:WHO[R.cat] ? R.who : '', whoId:R.whoId.trim(), proof:R.file ? (R.video ? 'video' : 'photo') : null, ai, photo});
+    st.complaints = [c].concat(st.complaints.filter(x => x.id !== c.id));
+    clearFile(); U.rf = freshRF(); U.rf.sentId = c.id; save(); render(); toTop();
+    toast(tt('report_sent'), tt('report_sent_d', {id:c.id}), 'app', 'check');
+    refreshSoon();
+  } catch (e){ if (U.rf === R){ R.sending = false; render(); } failToast(e); }
 }
-function reportMissed(add){
-  const m = st.missed;
-  if (add) m.count++; else { m.mine = true; m.count = Math.max(1, m.count); }
-  if (m.count >= 3 && !m.alertedAt){
-    m.alertedAt = Date.now();
-    st.complaints.unshift({id:idFor(Date.now(), ++st.seq), cat:'missed', placeKey:'', place:st.user.street, details:tt('missed_auto_detail', {n:3}), proof:null, filedAt:Date.now(), live:true, notified:0});
-    notify('nt_alert_t', 'nt_alert_b', {street:st.user.street}, 'app', 'alert');
-  } else if (!add) toast(tt('missed_you'), tt('missed_count', {n:m.count, street:st.user.street}), 'app', 'check');
-  save(); render();
+async function reportMissed(add){
+  try {
+    const was = st.missed.alertedAt;
+    st.missed = await DATA.call('reportMissed', !!add);
+    save(); render();
+    if (!add && !st.missed.alertedAt) toast(tt('missed_you'), tt('missed_count', {n:st.missed.count, street:st.user.street}), 'app', 'check');
+    if (!was && st.missed.alertedAt) refreshSoon(50); else refreshSoon();
+  } catch (e){ failToast(e); }
 }
-function startRoute(){
-  U.route = {run:true, done:false, t0:Date.now(), n5:false};
-  if (st.prefs.start) notify('nt_start_t', 'nt_start_b', {street:st.user.street, n:Math.round(HOME_P * SIMN)}, 'app', 'truck');
-  render();
+async function startRoute(){
+  try { st.route = await DATA.call('startRoute'); U.routeDone = false; save(); render(); refreshSoon(400); }
+  catch (e){ failToast(e); }
 }
-function bookConfirm(){
-  const b = U.bk; if (!b.est || !b.type) return;
-  b.kg = b.est.kg; b.price = priceFor(b.kg); b.otp = String(1000 + Math.floor(Math.random() * 9000));
-  if (b.when !== 'now'){ b.phase = 'scheduled'; notify('nt_bk_t2', 'nt_bk_b2', {slot:'@when_' + b.when}, 'app', 'truck'); render(); toTop(); return; }
-  b.phase = 'finding'; render(); toTop();
-  setTimeout(() => { if (U.bk !== b || b.phase !== 'finding') return; b.phase = 'onway'; b.t1 = Date.now(); notify('nt_bk_t', 'nt_bk_b', {n:12}, 'app', 'truck'); if (cur().v === 'book') render(); }, 2500);
+async function bookConfirm(){
+  const b = U.bk; if (!b.est || !b.type || b.busy) return;
+  b.busy = true; render();
+  try {
+    const photo = b.file ? await shrink(b.file) : null;
+    const p = await DATA.call('bookPickup', {type:b.type, aiType:b.aiType, est:b.est, veh:b.veh, aiVeh:b.aiVeh, when:b.when, addr:b.addr, photo});
+    st.pickup = p; st.bkSeen = ''; clearBkFile(); U.bk = freshBK(); save(); render(); toTop(); refreshSoon();
+  } catch (e){ b.busy = false; render(); failToast(e); }
 }
-function sellConfirm(){
-  const s = U.sell, kg = sum(RC.map(r => s.q[r.k])); if (!kg) return;
-  const amt = sum(RC.map(r => s.q[r.k] * r.rate)), slot = sellSlots()[s.slot];
-  s.done = {kg, amt, slot};
-  st.sales.unshift({at:Date.now(), kg, amt, slot, paid:false}); save();
-  notify('nt_sell_t', 'nt_sell_b', {date:'@d:' + slot}, 'app', 'recycle'); render(); toTop();
+async function pickupAct(op){
+  const p = st.pickup; if (!p) return;
+  try { const r = await DATA.call(op, p.id); st.pickup = op === 'cancelPickup' ? null : r; clearBkFile(); U.bk = freshBK(); save(); render(); toTop(); refreshSoon(); }
+  catch (e){ failToast(e); refreshSoon(); }
+}
+async function sellConfirm(){
+  const s = U.sell, kg = sum(RC.map(r => s.q[r.k])); if (!kg || s.busy) return;
+  s.busy = true; render();
+  try {
+    const r = await DATA.call('bookSale', {q:s.q, slot:sellSlots()[s.slot]});
+    s.done = {kg:r.kg, amt:r.amt, slot:r.slot}; s.busy = false;
+    st.sales = [r].concat(st.sales.filter(x => x.id !== r.id)); save(); render(); toTop(); refreshSoon();
+  } catch (e){ s.busy = false; render(); failToast(e); }
 }
 function routeTick(){
   const r = routeInfo();
@@ -887,14 +902,12 @@ function routeTick(){
   const kl = $('#k-stops'); if (kl) kl.innerHTML = kStops(r);
   const hb = $('#hero-big'); if (hb) hb.textContent = heroBig(r);
   const hs = $('#hero-s'); if (hs) hs.textContent = heroSub(r);
-  if (!U.route.n5 && r.p < HOME_P && r.eta <= 5){ U.route.n5 = true; if (st.prefs.five) fiveAlert(); }
-  if (r.p >= 1){ U.route.run = false; U.route.done = true; const v = cur().v; if (v === 'kasa' || v === 'home') render(); }
+  if (r.done && !U.routeDone){ U.routeDone = true; const v = cur().v; if (v === 'kasa' || v === 'home') softRender(); }
 }
 function bookTick(){
   const p = bkP(), [x, y] = BK.at(p);
   $$('[data-bkveh]').forEach(g => g.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`));
   const e = $('#bk-eta'); if (e) e.textContent = tt('eta_min', {n:Math.max(1, Math.ceil((1 - p) * 12))});
-  if (p >= 1){ U.bk.phase = 'arrived'; notify('nt_bk_arr_t', 'nt_bk_arr_b', {otp:U.bk.otp}, 'app', 'truck'); if (cur().v === 'book') render(); }
 }
 function act(a, v, id, el){
   const R = U.rf;
@@ -905,16 +918,50 @@ function act(a, v, id, el){
     case 'size-set': st.size = +v; save(); render(); break;
     case 'mode': st.mode = v; save(); render(); break;
     case 'read-toggle': st.readAloud = !st.readAloud; if (!st.readAloud) stopSpeak(); save(); render(); break;
-    case 'login-send': { const p = (U.login.phone || '').replace(/\D/g, ''); if (p.length !== 10) U.login.err = tt('phone_invalid'); else { U.login.err = ''; U.login.phone = p; U.login.step = 'otp'; U.login.otp = ''; } render(); focusSoon(U.login.step === 'otp' ? '#otp' : '#ph'); break; }
+    case 'login-send': {
+      const p = (U.login.phone || '').replace(/\D/g, '');
+      if (p.length !== 10){ U.login.err = tt('phone_invalid'); render(); focusSoon('#ph'); break; }
+      U.login.err = ''; U.login.phone = p;
+      DATA.call('requestOtp', p).then(() => { U.login.step = 'otp'; U.login.otp = ''; render(); focusSoon('#otp'); }).catch(e => { U.login.err = errText(e); render(); });
+      break;
+    }
     case 'login-demo-code': U.login.otp = '1234'; U.login.err = ''; render(); break;
-    case 'login-verify': if ((U.login.otp || '').trim() === '1234'){ U.login.err = ''; U.login.step = 'profile'; if (!st.user.name) st.user.name = tt('demo_name'); } else U.login.err = tt('wrong_otp'); render(); break;
+    case 'login-verify': {
+      if (U.login.busy) break;
+      U.login.busy = true;
+      DATA.call('verifyOtp', U.login.phone, (U.login.otp || '').trim()).then(r => {
+        U.login.busy = false; U.login.err = ''; U.login.step = 'profile';
+        st.user = Object.assign({}, st.user, r.user); if (!st.user.name) st.user.name = tt('demo_name');
+        render();
+      }).catch(e => { U.login.busy = false; U.login.err = /otp/.test((e && e.code) || '') ? tt('wrong_otp') : errText(e); render(); });
+      break;
+    }
     case 'login-back': U.login.step = 'phone'; U.login.err = ''; render(); break;
-    case 'login-save': st.user.phone = U.login.phone; if (!st.user.name.trim()) st.user.name = tt('demo_name'); if (!st.user.street.trim()) st.user.street = '3rd Cross'; st.logged = true; U.tab = 'home'; U.stack = []; U.bk = freshBK(); save(); render(); toast(tt('welcome_t', {name:firstName()}), tt('welcome_b'), 'app', 'check'); break;
+    case 'login-save': {
+      if (U.login.busy) break;
+      st.user.phone = U.login.phone || st.user.phone;
+      if (!st.user.name.trim()) st.user.name = tt('demo_name');
+      if (!st.user.street.trim()) st.user.street = SEED.DEFAULT_STREET;
+      U.login.busy = true;
+      DATA.call('saveProfile', {name:st.user.name, address:st.user.address, street:st.user.street}).then(u => {
+        U.login.busy = false; st.user = Object.assign({}, st.user, u); st.logged = true; booted = false; shown.clear();
+        U.tab = 'home'; U.stack = []; U.bk = freshBK(); save(); render();
+        toast(tt('welcome_t', {name:firstName()}), tt('welcome_b'), 'app', 'check');
+        refresh(); startWatch();
+      }).catch(e => { U.login.busy = false; failToast(e); });
+      break;
+    }
     case 'tab': U.tab = v; U.stack = []; U.sheet = null; render(); toTop(); break;
     case 'open': openTarget(v); break;
     case 'back': U.stack.pop(); render(); break;
     case 'read': if (U.speaking) stopSpeak(); else readScreen(); updateSpeakBtn(); break;
-    case 'notifs': U.sheet = {type:'notifs'}; renderOverlay(); st.notifs.forEach(n => { n.read = true; }); save(); updateBadge(); break;
+    case 'notifs': {
+      U.sheet = {type:'notifs'}; renderOverlay();
+      const had = st.notifs.some(n => !n.read);
+      st.notifs.forEach(n => { n.read = true; }); save(); updateBadge();
+      if (had) DATA.call('markNotifsRead').catch(() => {});
+      break;
+    }
     case 'close': U.sheet = null; renderOverlay(); break;
     case 'rep-tab': U.repTab = v; if (v === 'new' && R.sentId) U.rf = freshRF(); render(); toTop(); break;
     case 'open-c': U.stack.push({v:'complaint', id}); render(); toTop(); break;
@@ -928,13 +975,14 @@ function act(a, v, id, el){
     case 'missed': reportMissed(false); break;
     case 'missed-add': reportMissed(true); break;
     case 'route-start': startRoute(); break;
-    case 'pref': st.prefs[v] = !st.prefs[v]; save(); render(); break;
-    case 'via': st.prefs.via = v; save(); render(); break;
+    case 'pref': st.prefs[v] = !st.prefs[v]; save(); render(); DATA.call('savePrefs', st.prefs).catch(failToast); break;
+    case 'via': st.prefs.via = v; save(); render(); DATA.call('savePrefs', st.prefs).catch(failToast); break;
     case 'test-alert': fiveAlert(); break;
     case 'filter': U.mapFilter = v; render(); break;
     case 'spot': U.sheet = {type:'spot', id}; renderOverlay(); break;
+    case 'rep': U.sheet = {type:'rep', id}; renderOverlay(); break;
     case 'spot-ai': spotAI(id); break;
-    case 'spot-report': { const s = SPOTS.find(x => x.id === id); U.sheet = null; U.tab = 'report'; U.stack = []; U.repTab = 'new'; U.rf = freshRF(); U.rf.cat = s && s.k === 'y' ? 'dumping' : 'dumping'; U.rf.placeMode = 'other'; U.rf.place = s ? L(s.name) : ''; render(); toTop(); break; }
+    case 'spot-report': { const s = spots().find(x => x.id === id); U.sheet = null; U.tab = 'report'; U.stack = []; U.repTab = 'new'; U.rf = freshRF(); U.rf.cat = 'dumping'; U.rf.placeMode = 'other'; U.rf.place = s ? L(s.name) : ''; U.rf.spotId = s ? s.id : null; render(); toTop(); break; }
     case 'bk-type': U.bk.type = v; U.bk.veh = (v === 'bulky' || (U.bk.est && U.bk.est.kg > 300) || U.bk.aiVeh === 'truck') ? 'truck' : 'auto'; render(); break;
     case 'bk-size': { const z = SIZE_EST[v]; if (!z) break; U.bk.est = {kg:z.kg, min:z.min, max:z.max, items:[], note:'', src:'size', size:v}; U.bk.kg = z.kg; U.bk.aiVeh = null; if (v === 'l' && U.bk.type === 'bulky') U.bk.veh = 'truck'; render(); break; }
     case 'bk-manual': U.bk.ai = 'manual'; render(); break;
@@ -942,8 +990,9 @@ function act(a, v, id, el){
     case 'bk-veh': U.bk.veh = v; render(); break;
     case 'bk-when': U.bk.when = v; render(); break;
     case 'bk-confirm': bookConfirm(); break;
-    case 'bk-handover': U.bk.phase = 'done'; notify('nt_bk_done_t', 'nt_bk_done_b', {kg:U.bk.kg}, 'app', 'check'); render(); break;
-    case 'bk-cancel': case 'bk-new': clearBkFile(); U.bk = freshBK(); render(); toTop(); break;
+    case 'bk-handover': pickupAct('handoverPickup'); break;
+    case 'bk-cancel': pickupAct('cancelPickup'); break;
+    case 'bk-new': if (st.pickup) st.bkSeen = st.pickup.id; clearBkFile(); U.bk = freshBK(); save(); render(); toTop(); break;
     case 'sell-q': { const k = el.dataset.k; U.sell.q[k] = Math.max(0, Math.min(200, U.sell.q[k] + (+v))); render(); break; }
     case 'sell-slot': U.sell.slot = +v; render(); break;
     case 'sell-confirm': sellConfirm(); break;
@@ -956,13 +1005,18 @@ function act(a, v, id, el){
     case 'cb-new': U.cb = {text:'', phase:'form', result:null, err:''}; render(); break;
     case 'call-yes': if (U.call){ U.call.on = true; renderOverlay(); speak(tt(U.call.k, rv(U.call.v)), true); } break;
     case 'call-no': U.call = null; stopSpeak(); renderOverlay(); break;
-    case 'logout': st.logged = false; U.login = {step:'phone', phone:'', otp:'', err:''}; U.stack = []; U.tab = 'home'; U.sheet = null; save(); render(); break;
-    case 'reset': {
-      const keep = {lang:st.lang, mode:st.mode, size:st.size};
-      try { localStorage.removeItem(KEY); } catch (e) {}
-      st = Object.assign(fresh(), keep);
-      Object.assign(U, {tab:'home', stack:[], repTab:'new', rf:freshRF(), bk:freshBK(), sell:freshSell(), chat:[], chatDraft:'', chatBusy:false, cb:{text:'', phase:'form', result:null, err:''}, login:{step:'phone', phone:'', otp:'', err:''}, spotAI:{}, sheet:null, call:null, route:{run:false, done:false, t0:0, n5:false}});
+    case 'logout': {
+      DATA.call('logout').catch(() => {}); stopWatch();
+      st = Object.assign(fresh(), {lang:st.lang, mode:st.mode, size:st.size, readAloud:st.readAloud});
+      booted = false; shown.clear();
+      U.login = {step:'phone', phone:'', otp:'', err:''}; U.stack = []; U.tab = 'home'; U.sheet = null; U.chat = [];
       save(); render(); break;
+    }
+    case 'reset': {
+      Object.assign(U, {tab:'home', stack:[], repTab:'new', rf:freshRF(), bk:freshBK(), sell:freshSell(), chat:[], chatDraft:'', chatBusy:false, cb:{text:'', phase:'form', result:null, err:''}, spotAI:{}, sheet:null, call:null});
+      st.bkSeen = ''; booted = false; shown.clear(); render();
+      DATA.call('resetMyDemo').then(() => refresh()).catch(failToast);
+      break;
     }
   }
 }
@@ -1001,11 +1055,25 @@ document.addEventListener('submit', e => { e.preventDefault(); if (e.target.data
 setInterval(() => {
   const sb = document.getElementById('sb-time'); if (sb){ const d = new Date(); sb.textContent = ((d.getHours() + 11) % 12 + 1) + ':' + String(d.getMinutes()).padStart(2, '0'); }
   if (!st.logged) return;
-  let ch = false;
-  st.complaints.forEach(c => { if (!c.live) return; const s = stepOf(c); while ((c.notified || 0) < s){ c.notified = (c.notified || 0) + 1; notifyStep(c, c.notified); ch = true; } });
-  if (ch){ save(); const v = cur().v; if (v === 'complaint' || v === 'home' || (v === 'report' && U.repTab === 'track')) render(); }
-  if (U.route.run) routeTick();
-  if (U.bk.phase === 'onway') bookTick();
+  const r = routeInfo(), p = curPickup();
+  if (r.run || (r.done && !U.routeDone)) routeTick();
+  if (p && p.status === 'onway') bookTick();
+  // In the Claude-hosted page and in browser-only mode, this page runs the clock for its own pickups and route alerts.
+  // (The KasaTrace server runs it for everyone.)
+  const busy = r.run || (p && (p.status === 'finding' || p.status === 'onway'));
+  if (busy && DATA.mode !== 'server' && !U.ticking && Date.now() - (U.lastTick || 0) > 1800){
+    U.ticking = true; U.lastTick = Date.now();
+    DATA.call('tick').then(ch => { U.ticking = false; if (ch) refreshSoon(50); }).catch(() => { U.ticking = false; });
+  }
 }, 1000);
+
+/* ---------- start ---------- */
 render();
+DATA.ready.then(mode => {
+  document.documentElement.dataset.backend = mode;
+  const el = document.getElementById('side-data'); if (el) el.textContent = DATA.label;
+  if (st.logged){ refresh(); startWatch(); }
+  else if (DATA.api && typeof DATA.api.publicMap === 'function') DATA.call('publicMap').then(m => { m = cleanBoot(m); st.spots = m.spots; st.mapReports = m.mapReports; }).catch(() => {});
+  render();
+});
 }
