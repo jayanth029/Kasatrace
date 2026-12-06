@@ -49,7 +49,7 @@ const freshRF = () => ({cat:null, file:null, url:'', video:false, ai:null, place
   lat:null, lng:null, acc:null, locBusy:false, locMsg:'', errs:{}, sentId:null, sending:false});
 const freshBK = () => ({type:null, aiType:null, kg:0, veh:'auto', aiVeh:null, when:'now', addr:st.user.address, phase:'form', file:null, url:'', ai:null, est:null, lat:null, lng:null, locBusy:false, locErr:''});
 const freshSell = () => ({q:{}, slot:0, done:null});
-const freshVF = () => ({idType:null, file:null, url:'', lat:null, lng:null, acc:null, locBusy:false, locMsg:'', address:st.user.address || '', street:st.user.street || '', errs:{}, sending:false, editing:false});
+const freshVF = () => ({lat:null, lng:null, acc:null, gps:null, method:null, locBusy:false, locMsg:'', address:st.user.address || '', street:st.user.street || '', errs:{}, sending:false, editing:false});
 const U = {tab:'home', stack:[], repTab:'new', rf:freshRF(), bk:freshBK(), sell:freshSell(), vf:freshVF(),
   chat:[], chatDraft:'', chatBusy:false, cb:{text:'', phase:'form', result:null, err:''},
   login:{step:'phone', phone:'', otp:'', err:''}, mapFilter:'all', spotAI:{}, sheet:null, call:null,
@@ -170,7 +170,8 @@ window.KTDrawn = drawnBase;   // the staff version draws the same fallback map
 
 /* ---------- maps on the screen ---------- */
 const MAPS = {}, MAPVIEW = {}, FITKEY = {};
-function unmountMaps(){ for (const k of Object.keys(MAPS)){ try { MAPVIEW[k] = MAPS[k].view(); MAPS[k].destroy(); } catch (e) {} delete MAPS[k]; } }
+const REFIT = new Set();   // maps that drop their kept view at the next redraw, to centre on a new location
+function unmountMaps(){ for (const k of Object.keys(MAPS)){ try { if (REFIT.has(k)) delete MAPVIEW[k]; else MAPVIEW[k] = MAPS[k].view(); MAPS[k].destroy(); } catch (e) {} delete MAPS[k]; } REFIT.clear(); }
 function mountMaps(){
   if (!KM) return;
   $$('[data-map]').forEach(el => {
@@ -185,7 +186,16 @@ function mountMaps(){
   });
 }
 const TAPS = {
-  verify: ll => { const F = U.vf; F.lat = ll.lat; F.lng = ll.lng; F.acc = null; F.locMsg = 'pinned'; fillMap('verify'); const m = $('#vf-locmsg'); if (m) m.innerHTML = locMsg(F); },
+  verify: ll => {
+    const F = U.vf, g = F.gps; F.lat = ll.lat; F.lng = ll.lng; F.errs.pin = false;
+    // a small correction within the phone's accuracy is still the phone's location; a pin moved farther is checked by the ward office
+    if (g && g.acc <= SEED.GPS_VERIFY_ACC_M && SEED.dist([g.lat, g.lng], [ll.lat, ll.lng]) <= Math.max(40, g.acc)){ F.method = 'gps'; F.acc = g.acc; F.locMsg = 'got'; }
+    else { F.method = 'map'; F.acc = null; F.locMsg = g ? 'moved' : 'pinned'; }
+    fillMap('verify');
+    const m = $('#vf-locmsg'); if (m) m.innerHTML = vfMsg(F);
+    const b = $('#vf-send'); if (b) b.innerHTML = vfBtn(F);
+    const e = $('#vf-pin-err'); if (e) e.remove();
+  },
   rgps: ll => { const R = U.rf; R.lat = ll.lat; R.lng = ll.lng; R.acc = null; R.locMsg = 'pinned'; R.errs.place = false; fillMap('rgps'); const m = $('#rf-locmsg'); if (m) m.innerHTML = locMsg(R); }
 };
 function fillMap(name){
@@ -358,6 +368,7 @@ function cleanBoot(b){
     r7:(Array.isArray(s.r7) ? s.r7 : []).slice(0, 7).map(n => Math.max(0, +n || 0)), rep:(Array.isArray(s.rep) ? s.rep : []).map(String)}));
   if (b.pickup){ const p = b.pickup; if (!SEED.WASTE_TYPES.includes(p.type)) p.type = 'dry'; if (!['auto', 'truck'].includes(p.veh)) p.veh = 'auto'; if (!SEED.WHEN.includes(p.when)) p.when = 'now'; }
   b.notifs = (b.notifs || []).filter(n => n && n.id).map(n => Object.assign(n, {tk:String(n.tk || ''), bk:String(n.bk || ''), kind:['app', 'sms', 'call'].includes(n.kind) ? n.kind : 'app'}));
+  b.streets = Array.isArray(b.streets) ? b.streets.map(String).filter(Boolean).slice(0, 200) : [];
   return b;
 }
 function applyBoot(b){
@@ -365,10 +376,10 @@ function applyBoot(b){
   skew = b.serverNow ? b.serverNow - Date.now() : 0;
   const wasRoute = st.user.routeId, wasVerified = st.user.verified;
   if (!profTimer) st.user = Object.assign({}, st.user, b.user);
-  else st.user = Object.assign({}, st.user, {verified:b.user.verified, routeId:b.user.routeId, home:b.user.home, verify:b.user.verify, street:b.user.street});
+  else st.user = Object.assign({}, st.user, {verified:b.user.verified, routeId:b.user.routeId, home:b.user.home, verify:b.user.verify});
   st.prefs = Object.assign({}, SEED.DEFAULT_PREFS, b.user.prefs || {});
   Object.assign(st, {complaints:b.complaints || [], notifs:b.notifs || [], sales:b.sales || [], missed:b.missed || {count:0, mine:false, alertedAt:0},
-    spots:b.spots || [], mapReports:b.mapReports || [], route:b.route || null, pickup:b.pickup || null, sched:b.sched || st.sched,
+    spots:b.spots || [], mapReports:b.mapReports || [], route:b.route || null, streets:Array.isArray(b.streets) ? b.streets : (st.streets || []), pickup:b.pickup || null, sched:b.sched || st.sched,
     rates:Array.isArray(b.rates) && b.rates.length ? b.rates : st.rates, ward:b.ward || st.ward});
   if (wasRoute !== st.user.routeId || wasVerified !== st.user.verified){ dropMapViews(); pollTrack(true); }
   takeNotifs(st.notifs); booted = true; save();
@@ -403,7 +414,7 @@ function saveProfileSoon(){
   clearTimeout(profTimer);
   profTimer = setTimeout(async () => {
     try {
-      const p = {name:st.user.name, address:st.user.address}; if (!st.user.verified) p.street = st.user.street;
+      const p = {name:st.user.name, address:st.user.address, street:st.user.street || ''};
       const u = await DATA.call('saveProfile', p); profTimer = null; st.user = Object.assign({}, st.user, u); save();
     } catch (e){ profTimer = null; failToast(e); }
   }, 700);
@@ -591,12 +602,40 @@ async function cbSend(){
 }
 
 /* ---------- where am I ---------- */
-function getLoc(){
+function getLoc(fresh){
   return new Promise((res, rej) => {
     if (!navigator.geolocation) return rej({code:'na'});
-    navigator.geolocation.getCurrentPosition(p => res({lat:r6(p.coords.latitude), lng:r6(p.coords.longitude), acc:p.coords.accuracy}), e => rej(e), {enableHighAccuracy:true, timeout:15000, maximumAge:30000});
+    navigator.geolocation.getCurrentPosition(p => res({lat:r6(p.coords.latitude), lng:r6(p.coords.longitude), acc:p.coords.accuracy}), e => rej(e), {enableHighAccuracy:true, timeout:fresh ? 20000 : 15000, maximumAge:fresh ? 0 : 30000});
   });
 }
+const canGps = () => !!navigator.geolocation && DATA.gps !== false;
+/* confirming a home: the phone's current location, or a pin placed by hand */
+function vfMsg(F){
+  if (F.locBusy) return spin() + ' ' + t('loc_getting');
+  if (F.locMsg === 'got') return ic('check') + ' ' + t('ver_gps_ok', {m:Math.max(1, Math.round(F.acc || 0))});
+  if (F.locMsg === 'weak') return `<span class="errc">${ic('alert')} ${t('ver_gps_weak', {m:Math.round((F.gps && F.gps.acc) || 0)})}</span>`;
+  if (F.locMsg === 'moved') return ic('pin') + ' ' + t('ver_map_moved');
+  if (F.locMsg === 'pinned') return ic('check') + ' ' + t('loc_pinned') + ' ' + t('ver_map_d');
+  if (F.locMsg === 'fail') return `<span class="errc">${ic('alert')} ${t('ver_gps_fail')}</span>`;
+  return '';
+}
+const vfBtn = F => F.sending ? spin() + t('sending') : F.method === 'gps' ? ic('check') + t('ver_send_gps') : ic('send') + t('ver_send_map');
+async function locateHome(){
+  const F = U.vf; if (F.locBusy) return;
+  F.locBusy = true; F.locMsg = ''; render();
+  try {
+    const p = await getLoc(true);
+    if (U.vf !== F) return;
+    F.gps = {lat:p.lat, lng:p.lng, acc:Math.round(p.acc == null || !isFinite(p.acc) ? 9999 : p.acc)};
+    F.lat = p.lat; F.lng = p.lng; F.errs.pin = false;
+    if (F.gps.acc <= SEED.GPS_VERIFY_ACC_M){ F.method = 'gps'; F.acc = F.gps.acc; F.locMsg = 'got'; }
+    else { F.method = 'map'; F.acc = null; F.locMsg = 'weak'; }
+    delete MAPVIEW.verify; delete FITKEY.verify; REFIT.add('verify');
+  } catch (e){ F.locMsg = 'fail'; }
+  F.locBusy = false;
+  if (U.vf === F) render();
+}
+const allStreets = () => Array.from(new Set([].concat(st.streets || [], (st.route && st.route.streets) || []))).sort();
 function locMsg(F){
   if (F.locBusy) return spin() + ' ' + t('loc_getting');
   if (F.locMsg === 'got') return ic('check') + ' ' + t('loc_got', {m:Math.max(1, Math.round(F.acc || 0))});
@@ -607,7 +646,7 @@ function locMsg(F){
 async function locate(F, view){
   if (F.locBusy) return;
   F.locBusy = true; F.locMsg = ''; render();
-  try { const p = await getLoc(); F.lat = p.lat; F.lng = p.lng; F.acc = p.acc; F.locMsg = 'got'; if (F.errs) F.errs.place = false; delete MAPVIEW[view === 'verify' ? 'verify' : 'rgps']; delete FITKEY[view === 'verify' ? 'verify' : 'rgps']; }
+  try { const p = await getLoc(); const k = view === 'verify' ? 'verify' : 'rgps'; F.lat = p.lat; F.lng = p.lng; F.acc = p.acc; F.locMsg = 'got'; if (F.errs) F.errs.place = false; delete MAPVIEW[k]; delete FITKEY[k]; REFIT.add(k); }
   catch (e){ F.locMsg = 'fail'; }
   F.locBusy = false;
   render();
@@ -617,7 +656,7 @@ async function locate(F, view){
 function appData(){
   const I = trackInfo(), base = startOfDay(new Date()), week = [];
   for (let i = 0; i < 7; i++){ const d = new Date(base); d.setDate(d.getDate() + i); week.push(fmtEN(d) + ': ' + (isDry(d) ? 'dry and wet waste' : 'wet waste')); }
-  const live = {unverified:'the user has not verified their home yet, so live tracking is off (Settings > Verify my home)', pending:'the user sent an ID for verification; tracking starts once the ward office verifies it',
+  const live = {unverified:'the user has not confirmed their home yet, so live tracking is off (Settings > Home location; no ID is needed, only their location)', pending:'the user sent their home location; tracking starts once the ward office checks the pin',
     loading:'checking', none:'no vehicle is assigned to the user\'s area yet', not_started:'today\'s collection has not started yet', done:'today\'s collection is finished',
     broken:'the area truck has broken down and the ward office is sending another one', wait:'collection is on; waiting for the truck\'s GPS position',
     eta:'the truck is about ' + I.n + ' minutes from the user\'s home', near:'the truck is near the user\'s home now', passed:'the truck has passed the user\'s home', running:'collection is on'}[I.k];
@@ -943,12 +982,12 @@ ${st.sales.length ? `<section class="card"><h3 class="sec">${t('past_sales')}</h
 }
 function verRow(){
   const v = st.user.verify || {status:'none'};
-  const s = st.user.verified ? t('ver_ok_t') : v.status === 'pending' ? t('ver_pending_t') : v.status === 'rejected' ? t('ver_no_t') : t('ver_none');
-  return `<button class="place" data-act="open" data-v="verify"><span class="ti sm${st.user.verified ? '' : ' warn'}">${ic(st.user.verified ? 'shield' : 'alert')}</span><span class="grow"><b>${t('ver_status')}</b><small>${s}</small></span>${ic('right')}</button>`;
+  const s = st.user.verified ? t('ver_ok_t') + (v.next ? ' · ' + t('ver_pending_t') : '') : v.status === 'pending' ? t('ver_pending_t') : v.status === 'rejected' ? t('ver_no_t') : t('ver_none');
+  return `<button class="place" data-act="open" data-v="verify"><span class="ti sm${st.user.verified ? '' : ' warn'}">${ic(st.user.verified ? 'home' : 'alert')}</span><span class="grow"><b>${t('ver_status')}</b><small>${s}</small></span>${ic('right')}</button>`;
 }
 function vSettings(){
   return `<section class="card"><h3 class="sec">${t('profile')}</h3><div><label class="lbl" for="s-name">${t('name_label')}</label><input id="s-name" class="field" data-bind="st.user.name" value="${esc(st.user.name)}" autocomplete="name"></div><div><label class="lbl" for="s-addr">${t('address_label')}</label><textarea id="s-addr" class="field" rows="3" data-bind="st.user.address">${esc(st.user.address)}</textarea></div>
-${st.user.verified ? `<div><p class="lbl">${t('street_label')}</p><p class="ro-field">${esc(st.user.street)}<small>${t('street_assigned')}</small></p></div>` : `<div><label class="lbl" for="s-street">${t('street_opt')}</label><input id="s-street" class="field" data-bind="st.user.street" value="${esc(st.user.street)}"></div>`}<p class="sub">${t('phone_label')}: +91 ${esc(fPhone(st.user.phone))}</p></section>
+<div><label class="lbl" for="s-street">${t('street_opt')}</label><input id="s-street" class="field" data-bind="st.user.street" value="${esc(st.user.street)}" list="s-streets" autocomplete="off"><datalist id="s-streets">${allStreets().map(x => `<option value="${esc(x)}">`).join('')}</datalist><p class="note mt">${t('profile_lead')}</p></div><p class="sub">${t('phone_label')}: +91 ${esc(fPhone(st.user.phone))}</p></section>
 ${verRow()}
 <section class="card"><h3 class="sec">${t('language')}</h3><div class="langs">${['en', 'hi', 'kn'].map(l => `<button class="lang ${st.lang === l ? 'on' : ''}" data-act="lang" data-v="${l}" lang="${l}" aria-pressed="${st.lang === l}">${NATIVE[l]}<small>${ENGN[l]}</small></button>`).join('')}</div></section>
 <section class="card"><h3 class="sec">${t('text_size')}</h3><div class="seg">${[0, 1, 2].map(i => `<button class="${st.size === i ? 'on' : ''}" data-act="size-set" data-v="${i}" aria-pressed="${st.size === i}" style="font-size:${[15, 18, 21][i]}px">A${'+'.repeat(i)}</button>`).join('')}</div><p class="sub">${t('size_' + st.size)}</p></section>
@@ -960,18 +999,24 @@ ${verRow()}
 }
 function vVerify(){
   const v = st.user.verify || {status:'none'}, F = U.vf, E = F.errs || {};
-  if (st.user.verified) return `<section class="card done-card"><div class="done-ic">${ic('check')}</div><h2 class="t">${t('ver_ok_t')}</h2><p>${t('ver_ok_b', {street:st.user.street || '-', route:(st.route && st.route.name) || '-'})}</p></section>${st.user.home ? `<div class="mapbox kmap sm" data-map="myhome"></div>` : ''}<p class="note">${t('id_private')}</p>`;
-  if (v.status === 'pending' && !F.editing) return `<section class="card done-card"><div class="done-ic wait">${ic('clock')}</div><h2 class="t">${t('ver_pending_t')}</h2><p>${t('ver_pending_b', {date:fDay(v.submittedAt || now())})}</p><p class="sub">${t('trk_pending')}</p></section><button class="btn ghost" data-act="vf-edit">${ic('card')}${t('ver_again')}</button>`;
-  const photo = F.url
-    ? `<div class="preview id"><img src="${F.url}" alt="${esc(tt('id_photo'))}"><button class="ibtn" data-act="vf-clear" aria-label="${esc(tt('remove_proof'))}">${ic('x')}</button></div>`
-    : `<label class="drop tall"><input type="file" accept="image/*" data-change="vf-file" aria-label="${esc(tt('id_photo_btn'))}"><span class="oi">${ic('camera')}</span><span><b>${t('id_photo_btn')}</b><small>${t('id_photo_d')}</small></span></label>`;
+  if (st.user.verified && !F.editing) return `<section class="card done-card"><div class="done-ic">${ic('check')}</div><h2 class="t">${t('ver_ok_t')}</h2><p>${t('ver_ok_b', {route:(st.route && st.route.name) || '-'})}</p><p class="sub">${v.by === 'gps' ? t('ver_by_gps') : t('ver_by_office')}</p></section>
+${st.user.home ? `<div class="mapbox kmap sm" data-map="myhome"></div>` : ''}
+${v.next ? `<section class="card vban pend"><div class="row">${ic('clock')}<div class="grow"><p class="sub">${t('ver_next_wait')}</p></div></div></section>` : v.nextReason ? `<section class="card vban no"><div class="row">${ic('alert')}<div class="grow"><p class="sub">${t('ver_next_no', {reason:v.nextReason})}</p></div></div></section>` : ''}
+<button class="btn ghost" data-act="vf-edit">${ic('home')}${t('ver_change')}</button>
+<p class="note">${t('ver_private')}</p>`;
+  if (v.status === 'pending' && !F.editing) return `<section class="card done-card"><div class="done-ic wait">${ic('clock')}</div><h2 class="t">${t('ver_pending_t')}</h2><p>${t('ver_pending_b', {date:fDay(v.submittedAt || now())})}</p></section><button class="btn ghost" data-act="vf-edit">${ic('pin')}${t('ver_again')}</button>`;
+  const gps = canGps();
   return `${v.status === 'rejected' ? `<section class="card vban no"><div class="row">${ic('alert')}<div class="grow"><b>${t('ver_no_t')}</b><p class="sub">${t('ver_no_b', {reason:v.reason || '-'})}</p></div></div></section>` : ''}
-<section class="card"><div class="kh"><span class="kh-ic">${ic('shield')}</span><div class="grow"><b>${t('ver_title')}</b><p class="sub">${t('ver_lead')}</p></div></div></section>
-<section><p class="lbl">1 · ${t('id_type')}</p><div class="chips">${SEED.ID_TYPES.map(k => `<button class="chip ${F.idType === k ? 'on' : ''}" data-act="vf-type" data-v="${k}" aria-pressed="${F.idType === k}">${t('id_' + k)}</button>`).join('')}</div>${F.idType === 'aadhaar' ? `<p class="note mt">${t('id_aadhaar_note')}</p>` : ''}${E.type ? `<p class="err">${t('ver_need_type')}</p>` : ''}</section>
-<section><p class="lbl">2 · ${t('id_photo')}</p>${photo}<p class="privacy">${ic('shield')}<span>${t('id_private')}</span></p>${E.photo ? `<p class="err">${t('ver_need_photo')}</p>` : ''}</section>
-<section><p class="lbl">3 · ${t('home_loc')}</p><p class="sub">${t('home_loc_d')}</p><div class="locrow mt"><button class="btn ghost sm" data-act="vf-loc">${ic('pin')}${t('use_my_loc')}</button><p class="sub" id="vf-locmsg">${locMsg(F)}</p></div><div class="mapbox kmap pick mt" data-map="verify"></div></section>
-<section><label class="lbl" for="vf-addr">4 · ${t('address_label')}</label><textarea id="vf-addr" class="field" rows="2" data-bind="vf.address">${esc(F.address)}</textarea><label class="lbl mt" for="vf-street">${t('street_opt')}</label><input id="vf-street" class="field" data-bind="vf.street" value="${esc(F.street)}"></section>
-<button class="btn" data-act="vf-send"${F.sending ? ' disabled' : ''}>${F.sending ? spin() + t('sending') : ic('send') + t('ver_send')}</button>`;
+<section class="card"><div class="kh"><span class="kh-ic">${ic('home')}</span><div class="grow"><b>${t('ver_title')}</b><p class="sub">${t('ver_lead')}</p></div></div></section>
+<section><p class="lbl">1 · ${t('ver_step_loc')}</p>
+${gps ? `<button class="btn soft" data-act="vf-loc"${F.locBusy ? ' disabled' : ''}>${ic('pin')}${t('ver_gps_btn')}</button><p class="sub mt">${t('ver_gps_d')}</p>` : `<div class="hintbox"><p>${t('ver_gps_na')}</p></div>`}
+<p class="sub mt" id="vf-locmsg" aria-live="polite">${vfMsg(F)}</p>${E.pin ? `<p class="err" id="vf-pin-err">${t('ver_need_pin')}</p>` : ''}
+${gps ? `<p class="lbl0 mt">${t('ver_map_t')}</p>` : ''}<div class="mapbox kmap pick mt" data-map="verify"></div>${gps ? `<p class="note">${t('ver_map_d')}</p>` : ''}</section>
+<section><label class="lbl" for="vf-addr">2 · ${t('ver_addr_t')}</label><textarea id="vf-addr" class="field" rows="2" data-bind="vf.address">${esc(F.address)}</textarea>
+<label class="lbl mt" for="vf-street">${t('ver_street_t')}</label><input id="vf-street" class="field" data-bind="vf.street" value="${esc(F.street)}" list="vf-streets" autocomplete="off"><datalist id="vf-streets">${allStreets().map(x => `<option value="${esc(x)}">`).join('')}</datalist></section>
+<p class="privacy">${ic('shield')}<span>${t('ver_private')}</span></p>
+<button class="btn" id="vf-send" data-act="vf-send"${F.sending ? ' disabled' : ''}>${vfBtn(F)}</button>
+${F.editing ? `<button class="btn ghost" data-act="vf-cancel">${t('cancel')}</button>` : ''}`;
 }
 function vCallback(){
   const C = U.cb;
@@ -1059,13 +1104,12 @@ function openTarget(v){
   else if (v === 'track'){ U.tab = 'report'; U.repTab = 'track'; U.stack = []; }
   else {
     if (v === 'book' && U.bk.phase === 'form') U.bk.addr = st.user.address;
-    if (v === 'verify' && !U.vf.file && !U.vf.idType){ U.vf = freshVF(); delete MAPVIEW.verify; delete FITKEY.verify; }
+    if (v === 'verify' && U.vf.lat == null && !U.vf.editing){ U.vf = freshVF(); delete MAPVIEW.verify; delete FITKEY.verify; }
     if (cur().v !== v) U.stack.push({v});
   }
   render(); toTop();
 }
 function clearFile(){ const R = U.rf; if (R.url){ try { URL.revokeObjectURL(R.url); } catch (e) {} } R.file = null; R.url = ''; R.video = false; R.ai = null; }
-function clearVfFile(){ const F = U.vf; if (F.url){ try { URL.revokeObjectURL(F.url); } catch (e) {} } F.file = null; F.url = ''; }
 async function submitReport(){
   const R = U.rf; if (R.sending) return;
   R.errs = {cat:!R.cat, proof:R.cat === 'person' && !R.file, confirm:!R.confirm, place:(R.placeMode === 'other' && !R.place.trim()) || (R.placeMode === 'gps' && R.lat == null)};
@@ -1084,17 +1128,23 @@ async function submitReport(){
 }
 async function submitVerify(){
   const F = U.vf; if (F.sending) return;
-  F.errs = {type:!F.idType, photo:!F.file};
-  if (F.errs.type || F.errs.photo){ render(); setTimeout(() => { const e = $('.err'); if (e) e.scrollIntoView({block:'center', behavior:'smooth'}); }, 40); return; }
+  if (F.lat == null){ F.errs = {pin:true}; render(); setTimeout(() => { const e = $('.err'); if (e) e.scrollIntoView({block:'center', behavior:'smooth'}); }, 40); return; }
+  const method = F.method === 'gps' ? 'gps' : 'map';
   F.sending = true; render();
   try {
-    const photo = await shrink(F.file, 1400, 0.82);
-    const u = await DATA.call('submitVerification', {idType:F.idType, photo, lat:F.lat, lng:F.lng, address:F.address.trim(), street:F.street.trim()});
+    const u = await DATA.call('submitVerification', {method, lat:F.lat, lng:F.lng, acc:method === 'gps' ? F.acc : null, address:F.address.trim(), street:F.street.trim()});
+    const routeName = u.routeName || ''; delete u.routeName;
     st.user = Object.assign({}, st.user, u); save();
-    clearVfFile(); U.vf = freshVF(); render(); toTop();
-    toast(tt('ver_sent_t'), tt('ver_pending_b', {date:fDay(now())}), 'app', 'check');
-    refreshSoon();
-  } catch (e){ F.sending = false; render(); failToast(e); }
+    U.vf = freshVF(); dropMapViews(); render(); toTop();
+    const v = u.verify || {};
+    if (u.verified && v.by === 'gps' && !v.next) toast(tt('ver_done_t'), tt('ver_done_b', {route:routeName || '-', tab:tt('tab_kasa')}), 'app', 'check');
+    else if (u.verified && v.next) toast(tt('ver_sent_t'), tt('ver_change_sent_b'), 'app', 'check');
+    else toast(tt('ver_sent_t'), method === 'gps' ? tt('ver_far_b') : tt('ver_sent_b'), 'app', 'check');
+    refreshSoon(50); pollTrack(true);
+  } catch (e){
+    if (U.vf === F){ F.sending = false; render(); }
+    if (e && e.code === 'outside') toast(tt('save_failed'), tt('ver_outside'), 'app', 'alert'); else failToast(e);
+  }
 }
 async function reportMissed(){
   try {
@@ -1161,7 +1211,7 @@ function act(a, v, id, el){
       if (U.login.busy) break;
       st.user.phone = U.login.phone || st.user.phone;
       U.login.busy = true;
-      const p = {name:st.user.name.trim(), address:st.user.address.trim()}; if (!st.user.verified) p.street = (st.user.street || '').trim();
+      const p = {name:st.user.name.trim(), address:st.user.address.trim(), street:(st.user.street || '').trim()};
       DATA.call('saveProfile', p).then(u => { U.login.busy = false; st.user = Object.assign({}, st.user, u); finishLogin(true); }).catch(e => { U.login.busy = false; failToast(e); });
       break;
     }
@@ -1195,10 +1245,9 @@ function act(a, v, id, el){
     case 'rep': U.sheet = {type:'rep', id}; renderOverlay(); break;
     case 'spot-ai': spotAI(id); break;
     case 'spot-report': { const s = spots().find(x => x.id === id); U.sheet = null; U.tab = 'report'; U.stack = []; U.repTab = 'new'; U.rf = freshRF(); U.rf.cat = 'dumping'; U.rf.placeMode = 'other'; U.rf.place = s ? L(s.name) : ''; U.rf.spotId = s ? s.id : null; render(); toTop(); break; }
-    case 'vf-type': U.vf.idType = v; U.vf.errs.type = false; render(); break;
-    case 'vf-loc': locate(U.vf, 'verify'); break;
-    case 'vf-clear': clearVfFile(); render(); break;
+    case 'vf-loc': locateHome(); break;
     case 'vf-edit': U.vf = freshVF(); U.vf.editing = true; delete MAPVIEW.verify; delete FITKEY.verify; render(); toTop(); break;
+    case 'vf-cancel': U.vf = freshVF(); delete MAPVIEW.verify; delete FITKEY.verify; render(); toTop(); break;
     case 'vf-send': submitVerify(); break;
     case 'bk-type': U.bk.type = v; U.bk.veh = (v === 'bulky' || (U.bk.est && U.bk.est.kg > 300) || U.bk.aiVeh === 'truck') ? 'truck' : 'auto'; render(); break;
     case 'bk-size': { const z = SIZE_EST[v]; if (!z) break; U.bk.est = {kg:z.kg, min:z.min, max:z.max, items:[], note:'', src:'size', size:v}; U.bk.kg = z.kg; U.bk.aiVeh = null; if (v === 'l' && U.bk.type === 'bulky') U.bk.veh = 'truck'; render(); break; }
@@ -1255,7 +1304,6 @@ document.addEventListener('change', e => {
   if (n === 'rf-file'){ const f = el.files && el.files[0]; if (!f) return; clearFile(); const R = U.rf; R.file = f; R.video = /^video\//.test(f.type); R.url = URL.createObjectURL(f); R.errs.proof = false; render(); if (!R.video) aiPhoto(f); }
   if (n === 'rf-confirm'){ U.rf.confirm = el.checked; U.rf.errs.confirm = false; }
   if (n === 'bk-file'){ const f = el.files && el.files[0]; if (!f) return; clearBkFile(); const b = U.bk; b.file = f; b.url = URL.createObjectURL(f); b.est = null; b.aiVeh = null; b.ai = null; render(); aiWeigh(f); }
-  if (n === 'vf-file'){ const f = el.files && el.files[0]; if (!f || !/^image\//.test(f.type)) return; clearVfFile(); U.vf.file = f; U.vf.url = URL.createObjectURL(f); U.vf.errs.photo = false; render(); }
 });
 document.addEventListener('input', e => {
   const el = e.target; if (!el.closest || !el.closest('#app')) return;

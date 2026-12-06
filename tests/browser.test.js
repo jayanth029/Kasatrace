@@ -21,7 +21,7 @@ const server = require('../server/index.js');
 const BASE = 'http://127.0.0.1:' + process.env.PORT;
 const SHOTS = path.join(TMP, 'shots'); fs.mkdirSync(SHOTS, {recursive: true});
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
-const HOME = {latitude: 12.9233, longitude: 77.5207};
+const HOME = {latitude: 12.9233, longitude: 77.5207, accuracy: 20};   // a home on Block A, as a phone reports it
 const wait = ms => new Promise(r => setTimeout(r, ms));
 let n = 0; const ok = m => console.log('  ok  ' + (++n) + '. ' + m);
 
@@ -90,16 +90,33 @@ let n = 0; const ok = m => console.log('  ok  ' + (++n) + '. ' + m);
 
     await click(C, '.tabbar [data-v="home"]');
     await click(C, '#hero [data-v="verify"]');
+    if (await C.locator('input[type="file"]').count()) throw new Error('confirming a home must not ask for any ID or photo');
     await click(C, '[data-act="vf-send"]');
-    await C.waitForSelector('.err');
-    await click(C, '[data-act="vf-type"][data-v="voter"]');
-    await C.setInputFiles('input[data-change="vf-file"]', {name: 'voter.png', mimeType: 'image/png', buffer: PNG});
+    await C.waitForSelector('#vf-pin-err');
     await click(C, '[data-act="vf-loc"]');
-    await C.waitForSelector('#vf-locmsg .ic');
-    await shot(C, '02-citizen-verify');
+    await C.waitForFunction(() => /accurate to about 20 m/.test((document.getElementById('vf-locmsg') || {}).textContent || ''));
+    await shot(C, '02-citizen-confirm-home');
     await click(C, '[data-act="vf-send"]');
-    await C.waitForSelector('.done-ic.wait');
-    ok('home verification: proof type and photo required; sent with the GPS home pin; now waiting');
+    await C.waitForSelector('.done-card h2 >> text=Your home is confirmed', {timeout: 10000});
+    await C.waitForFunction(() => /Ideal Homes, Block A/.test((document.querySelector('.done-card') || {}).textContent || ''), null, {timeout: 8000});   // the route, matched from the location
+    ok('home confirmed by the phone\'s location, no ID: accurate and near Block A, so it is confirmed at once with its route');
+
+    /* a second citizen places the pin by hand: it waits for the ward office */
+    const C2 = await page('citizen2', {viewport: {width: 390, height: 844}});
+    await C2.goto(BASE + '/');
+    await click(C2, '[data-act="lang"][data-v="en"]');
+    await C2.fill('#ph', '9845000002'); await click(C2, '[data-act="login-send"]');
+    await click(C2, '[data-act="login-fill-code"]'); await click(C2, '[data-act="login-verify"]');
+    await C2.fill('#pn', 'Ramesh'); await C2.fill('#pa', '7, 1st Main, Ideal Homes');
+    await click(C2, '[data-act="login-save"]');
+    await click(C2, '#hero [data-v="verify"]');
+    const vm = C2.locator('[data-map="verify"]'); await vm.waitFor();
+    const box = await vm.boundingBox();
+    await vm.click({position: {x: box.width * 0.62, y: box.height * 0.3}});
+    await C2.waitForFunction(() => /checked by the ward office/.test((document.getElementById('vf-locmsg') || {}).textContent || ''));
+    await click(C2, '[data-act="vf-send"]');
+    await C2.waitForSelector('.done-ic.wait');
+    ok('a pin placed by hand is sent to the ward office and waits there');
 
     /* the ward officer */
     const O = await page('officer', {viewport: {width: 1366, height: 900}});
@@ -122,13 +139,14 @@ let n = 0; const ok = m => console.log('  ok  ' + (++n) + '. ' + m);
 
     await click(O, '.sx-tabs [data-v="verify"]');
     await click(O, '[data-sx="ver-open"]');
-    await O.waitForSelector('.sx-idph img');
-    await O.fill('[data-vr="street"]', '3rd Cross');
-    await shot(O, '05-officer-review');
+    await O.waitForSelector('.sx-rvinfo >> text=Pin placed by hand');
+    await O.waitForSelector('[data-smap="verify"]');
+    await O.fill('[data-vr="street"]', '1st Main');
+    await shot(O, '05-officer-home-check');
     await click(O, '[data-sx="ver-ok"]');
     await O.waitForSelector('#sx-flash');
-    await C.waitForSelector('.done-card h2 >> text=Your home is verified', {timeout: 10000});
-    ok('officer opens the ID proof, keeps the home pin, sets the street and route; the citizen is verified live');
+    await C2.waitForSelector('.done-card h2 >> text=Your home is confirmed', {timeout: 10000});
+    ok('officer checks the hand-placed pin on the map, picks the route and street; the citizen is confirmed live');
 
     /* the driver */
     const D = await page('driver', {viewport: {width: 412, height: 900}, geolocation: {latitude: 12.9262, longitude: 77.5180}, permissions: ['geolocation']});
@@ -204,13 +222,13 @@ let n = 0; const ok = m => console.log('  ok  ' + (++n) + '. ' + m);
     ok('citizen books a pickup; a vehicle is sent and shows on the map');
 
     await click(C, '[data-act="open"][data-v="settings"]');
-    await C.waitForSelector('.ro-field');
+    await C.waitForSelector('#s-street');
     await shot(C, '12-citizen-settings');
     await click(C, 'a.place[href="#staff"]');
     await C.waitForSelector('form[data-sxform="login"]');
     await click(C, '#sw-cit');
     await C.waitForSelector('.tabbar');
-    ok('settings show the street set by the ward office; the switch moves between citizen and staff versions');
+    ok('settings let the citizen keep their street up to date; the switch moves between citizen and staff versions');
 
     for (const t of ['places', 'fleet', 'notices', 'settings']){ await click(O, `.sx-tabs [data-v="${t}"]`); await wait(400); await shot(O, '13-officer-' + t); }
     ok('officer screens for places, fleet and routes, notices and settings open');

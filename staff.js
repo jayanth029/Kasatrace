@@ -21,8 +21,8 @@ const ROLE = {officer: 'Ward officer', driver: 'Driver', agent: 'Call-centre age
 const ROLE_D = {officer: 'Everything: live fleet, verification, complaints, places, routes and staff', driver: 'Share your location, run your route, pickups, report a breakdown',
   agent: 'Call-backs, verification, file complaints for callers, notices', marshal: 'Assigned complaints, clean-ups with photo proof'};
 const TABS = {
-  officer: [['live', 'Live map'], ['verify', 'Verification'], ['complaints', 'Complaints'], ['pickups', 'Pickups'], ['sales', 'Recyclables'], ['callbacks', 'Call-backs'], ['places', 'Places'], ['fleet', 'Fleet and routes'], ['team', 'Staff'], ['notices', 'Notices'], ['settings', 'Settings']],
-  agent: [['callbacks', 'Call-backs'], ['caller', 'File for a caller'], ['verify', 'Verification'], ['complaints', 'Complaints'], ['pickups', 'Pickups'], ['live', 'Live map'], ['notices', 'Notices'], ['settings', 'My account']],
+  officer: [['live', 'Live map'], ['verify', 'Home checks'], ['complaints', 'Complaints'], ['pickups', 'Pickups'], ['sales', 'Recyclables'], ['callbacks', 'Call-backs'], ['places', 'Places'], ['fleet', 'Fleet and routes'], ['team', 'Staff'], ['notices', 'Notices'], ['settings', 'Settings']],
+  agent: [['callbacks', 'Call-backs'], ['caller', 'File for a caller'], ['verify', 'Home checks'], ['complaints', 'Complaints'], ['pickups', 'Pickups'], ['live', 'Live map'], ['notices', 'Notices'], ['settings', 'My account']],
   marshal: [['complaints', 'Complaints'], ['places', 'Places'], ['live', 'Map'], ['settings', 'My account']],
   driver: [['drive', 'My route'], ['settings', 'My account']]
 };
@@ -30,7 +30,6 @@ const NEXT = {std: [null, 'Mark assigned', 'Start work', 'Mark resolved'], misse
 const PST = {finding: 'Finding a vehicle', scheduled: 'Scheduled', onway: 'On the way', arrived: 'Arrived', done: 'Done', cancelled: 'Cancelled'};
 const KIND = {g: 'Give waste here', r: 'Cleaned, no dumping', y: 'Watched, many reports'};
 const CBC = {missed: 'Missed pickup', dumping: 'Illegal dumping', staff: 'Staff behaviour', billing: 'Billing or payment', app: 'App problem', other: 'Other'};
-const ID_NAME = {voter: 'Voter ID', dl: 'Driving licence', aadhaar: 'Aadhaar (masked)', ration: 'Ration card', bill: 'Electricity or water bill'};
 const VST = {ok: 'In service', broken: 'Broken down', spare: 'Spare', off: 'Off duty'};
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const COLORS = ['#0B7A47', '#2563EB', '#B45309', '#7C3AED', '#DB2777', '#0E7490'];
@@ -212,7 +211,12 @@ function mountMaps(){
   });
 }
 const TAP = {
-  verify: ll => { if (!Z.ver) return; Z.ver.lat = ll.lat; Z.ver.lng = ll.lng; fill('verify'); const t = $('#ver-pin'); if (t) t.textContent = pinText(Z.ver); },
+  verify: ll => {
+    if (!Z.ver) return; Z.ver.lat = ll.lat; Z.ver.lng = ll.lng; fill('verify');
+    const t = $('#ver-pin'); if (t) t.textContent = pinText(Z.ver);
+    const r = $('#ver-ref'); if (r) r.textContent = refNote(Z.ver);
+    const g = $('#ver-gmap'); if (g) g.href = gmap([ll.lat, ll.lng]);
+  },
   places: ll => { if (!Z.place) return; Z.place.lat = ll.lat; Z.place.lng = ll.lng; fill('places'); const t = $('#pl-pin'); if (t) t.textContent = pinText(Z.place); },
   route: ll => { if (!Z.rt || !Z.rt.drawing) return; Z.rt.path.push([ll.lat, ll.lng]); fill('route'); const t = $('#rt-n'); if (t) t.textContent = Z.rt.path.length + ' points'; }
 };
@@ -241,7 +245,7 @@ function fill(name){
   } else if (name === 'verify' && Z.ver){
     const V = Z.ver, r = routes().find(x => x.id === V.routeId);
     if (r && (r.path || []).length > 1) ln.push({path: r.path, xy: r.pathXY, color: r.color, width: 4, opacity: .55});
-    if (V.proposed && (V.proposed[0] !== V.lat || V.proposed[1] !== V.lng)) mk.push({id: 'prop', lat: V.proposed[0], lng: V.proposed[1], html: I.pin('#8A9A90'), z: 4, title: 'Where the citizen placed it'});
+    if (V.ref && (V.ref[0] !== V.lat || V.ref[1] !== V.lng)) mk.push({id: 'prop', lat: V.ref[0], lng: V.ref[1], html: I.pin('#8A9A90'), z: 4, title: V.refTitle});
     if (V.lat != null) mk.push({id: 'pin', lat: V.lat, lng: V.lng, html: I.pin('#2563EB'), z: 6, title: 'Home pin'});
     fit = V.lat != null ? [[V.lat, V.lng]] : []; key = 'verify:' + V.uid;
   } else if (name === 'places'){
@@ -270,7 +274,7 @@ function head(){
   const s = settings();
   return `<header class="sx-top"><div class="sx-brand"><div><b>KasaTrace Staff</b><small>${esc(SEED.WARD.name)}</small></div></div>
 <div class="sx-meta">${Z.who && s.sim ? `<span class="sx-badge warn">${ic('truck')}Simulated trucks on</span>` : ''}<span class="sx-badge">${ic('db')}${esc(DATA.label || DATA.mode)}</span>${DATA.mode !== 'starting' ? `<span class="sx-badge ${DATA.ai || DATA.mode === 'claude' ? 'on' : ''}">${ic('spark')}AI ${DATA.ai || DATA.mode === 'claude' ? 'on' : 'off'}</span>` : ''}
-${Z.who ? `<span class="sx-who">${ic('user')}${esc(Z.who.name)} · ${esc(ROLE[Z.who.role] || Z.who.role)}</span>${btn(ic('out') + (DATA.api && DATA.api.staffMode === 'owner' ? 'Change role' : 'Log out'), 'logout', '', 'ghost sm')}` : ''}</div></header>`;
+${Z.who ? `<span class="sx-who">${ic('user')}${esc(Z.who.name)}${Z.who.name !== (ROLE[Z.who.role] || Z.who.role) ? ' · ' + esc(ROLE[Z.who.role] || Z.who.role) : ''}</span>${btn(ic('out') + (DATA.api && DATA.api.staffMode === 'owner' ? 'Change role' : 'Log out'), 'logout', '', 'ghost sm')}` : ''}</div></header>`;
 }
 function loginView(){
   if (DATA.mode === 'starting') return `<main class="sx-main"><p class="sx-note">${spin()} Connecting…</p></main>`;
@@ -329,31 +333,54 @@ ${(s.alerts || []).length ? `<section class="sx-card"><h3>${ic('alert')} Missed-
 </aside></div>`;
 }
 
-/* verification: ID or address proof, home pin, street and route */
+/* home checks: citizens confirm their home by location, no ID */
+const VSTAT = {verified: ['Confirmed', 's3'], pending: ['Waiting', 's0'], rejected: ['Not accepted', 'warn'], none: ['Not confirmed', '']};
+const howText = v => !v ? '' : v.method === 'gps' ? 'Phone location' + (v.acc != null ? ' ±' + v.acc + ' m' : '') : 'Pin placed by hand';
+function nearestRouteTo(p){
+  let best = null;
+  routes().forEach(r => { if ((r.path || []).length < 2) return; const q = SEED.project(r.path, p); if (q && (!best || q.d < best.d)) best = {route: r, d: q.d}; });
+  return best;
+}
+const refNote = V => V.ref && (V.ref[0] !== V.lat || V.ref[1] !== V.lng) ? ' The grey pin is ' + (V.refTitle === 'Their current home' ? 'their current home.' : 'where the citizen placed it.') : '';
+const askOf = u => { const v = u.verify || {}; const chg = v.status === 'verified' && v.next; return {v, chg: !!chg, wait: v.status === 'pending' || !!chg, ask: chg ? v.next : v}; };
 function verifyView(s){
   const F = Z.vf;
   const list = F === 'pending' ? (s.pending || []) : (Z.citizens || null);
-  const card = u => `<article class="sx-card${Z.ver && Z.ver.uid === u.id ? ' sel' : ''}"><div class="sx-row"><span class="sx-id">${esc(u.id)}</span>${chip(u.verify.status === 'verified' ? 'Verified' : u.verify.status === 'pending' ? 'Waiting' : u.verify.status === 'rejected' ? 'Not verified' : 'No proof sent', u.verify.status === 'verified' ? 's3' : u.verify.status === 'pending' ? 's0' : u.verify.status === 'rejected' ? 'warn' : '')}</div>
+  const card = u => {
+    const {v, chg, wait, ask} = askOf(u), st = chg ? ['New home pin', 's0'] : (VSTAT[v.status] || VSTAT.none);
+    const near = wait && ask.proposed ? nearestRouteTo(ask.proposed) : null;
+    return `<article class="sx-card${Z.ver && Z.ver.uid === u.id ? ' sel' : ''}"><div class="sx-row"><span class="sx-id">${esc(u.id)}</span>${chip(st[0], st[1])}${v.status === 'verified' && !chg ? chip(v.by === 'gps' ? 'By phone location' : 'Checked by the office') : ''}</div>
 <h3>${ic('user')} ${esc(u.name || 'No name')} · ${esc(phone(u.phone))}</h3><p class="sx-line">${ic('home')}<span>${esc(u.address || 'No address given')}${u.street ? ' · ' + esc(u.street) : ''}</span></p>
-<p class="sx-muted">${u.verify.idType ? esc(ID_NAME[u.verify.idType] || u.verify.idType) + ' · ' : ''}${u.verify.submittedAt ? 'sent ' + esc(ago(u.verify.submittedAt)) : 'joined ' + esc(ago(u.createdAt))}${u.verify.proposed ? ' · location given' : ''}${u.verify.reason ? ' · reason: ' + esc(u.verify.reason) : ''}</p>
-${u.verify.hasPhoto ? btn(ic('card') + (u.verify.status === 'pending' ? 'Review' : 'Open'), 'ver-open', `data-id="${esc(u.id)}"`, u.verify.status === 'pending' ? '' : 'ghost sm') : ''}</article>`;
-  return `<div class="sx-row sx-filters">${[['pending', 'Waiting'], ['verified', 'Verified'], ['rejected', 'Not verified'], ['none', 'No proof yet'], ['', 'All citizens']].map(([k, l]) => `<button type="button" class="sx-pill ${F === k ? 'on' : ''}" data-sx="vf" data-v="${k}">${l}${k === 'pending' && (s.pending || []).length ? ' (' + s.pending.length + ')' : ''}</button>`).join('')}
+<p class="sx-muted">${ask.submittedAt ? esc(howText(ask)) + ' · sent ' + esc(ago(ask.submittedAt)) : 'joined ' + esc(ago(u.createdAt))}${near ? ' · nearest route: ' + esc(near.route.name) + ', ' + Math.round(near.d) + ' m' : ''}${v.status === 'rejected' && v.reason ? ' · reason: ' + esc(v.reason) : ''}</p>
+${wait || v.status === 'verified' ? btn(ic('map') + (wait ? 'Check the pin' : 'Open'), 'ver-open', `data-id="${esc(u.id)}"`, wait ? '' : 'ghost sm') : ''}</article>`;
+  };
+  return `<p class="sx-muted sx-lead">Citizens confirm their home with their phone's location, no ID. A location accurate to ${SEED.GPS_VERIFY_ACC_M} m and within ${SEED.ROUTE_MATCH_M} m of a route is confirmed at once. A pin placed by hand, or one far from every route, waits here for you.</p>
+<div class="sx-row sx-filters">${[['pending', 'Waiting'], ['verified', 'Confirmed'], ['rejected', 'Not accepted'], ['none', 'Not confirmed'], ['', 'All citizens']].map(([k, l]) => `<button type="button" class="sx-pill ${F === k ? 'on' : ''}" data-sx="vf" data-v="${k}">${l}${k === 'pending' && (s.pending || []).length ? ' (' + s.pending.length + ')' : ''}</button>`).join('')}
 ${F !== 'pending' ? `<form class="sx-row" data-sxform="vsearch">${inp('vq', 'Search phone, name or street', '', '260px')}<button class="sx-btn sm" type="submit">Search</button></form>` : ''}</div>
 ${Z.ver ? reviewPanel() : ''}
-<div class="sx-grid">${list == null ? `<p class="sx-note">${spin()} Loading…</p>` : list.map(card).join('') || `<p class="sx-note">${F === 'pending' ? ic('check') + ' Nobody is waiting. New ID proofs appear here as citizens send them.' : 'No citizens here.'}</p>`}</div>`;
+<div class="sx-grid">${list == null ? `<p class="sx-note">${spin()} Loading…</p>` : list.map(card).join('') || `<p class="sx-note">${F === 'pending' ? ic('check') + ' Nobody is waiting. Home pins placed by hand appear here.' : 'No citizens here.'}</p>`}</div>`;
 }
 function reviewPanel(){
   const V = Z.ver, u = V.user, R = routes(), r = R.find(x => x.id === V.routeId);
+  const {v, chg, wait, ask} = askOf(u);
   const streets = r ? (r.streets || []) : [];
-  return `<section class="sx-card sx-review"><div class="sx-row"><h3 class="grow">${ic('card')} ${esc(u.name || 'Citizen')} · ${esc(phone(u.phone))}</h3><button type="button" class="sx-btn ghost sm" data-sx="ver-close">${ic('x')}Close</button></div>
-<div class="sx-rv"><div class="sx-idph">${V.photo ? `<img src="${esc(V.photo)}" alt="ID or address proof sent by the citizen">` : V.photoErr ? `<p class="sx-err">${esc(V.photoErr)}</p>` : `<p class="sx-note">${spin()} Opening the proof…</p>`}<p class="sx-muted">${esc(ID_NAME[u.verify.idType] || 'Proof')} · sent ${esc(when(u.verify.submittedAt))} · ward officials only</p>
-<p><b>Address given:</b> ${esc(u.address || '-')}</p>${u.street ? `<p><b>Street given:</b> ${esc(u.street)}</p>` : ''}</div>
+  const near = V.lat != null ? nearestRouteTo([V.lat, V.lng]) : null;
+  const acts = wait
+    ? `<div class="sx-actions">${btn(ic('check') + (chg ? 'Move their home here' : 'Confirm the home'), 'ver-ok', '', '', 'ver')}</div>
+<div class="sx-actions">${inp('ver-reason', 'Why not (the citizen sees this)', '', '320px')}${btn(ic('x') + 'Not accepted', 'ver-no', '', 'ghost', 'ver')}</div>`
+    : v.status === 'verified' ? `<div class="sx-actions">${btn(ic('check') + 'Save changes', 'ver-ok', '', '', 'ver')}</div>
+<div class="sx-actions">${inp('ver-reason', 'Why (the citizen sees this)', '', '320px')}${btn(ic('x') + 'Take back the confirmation', 'ver-remove', '', 'ghost', 'ver')}</div>` : '';
+  return `<section class="sx-card sx-review"><div class="sx-row"><h3 class="grow">${ic('home')} ${esc(u.name || 'Citizen')} · ${esc(phone(u.phone))}</h3><button type="button" class="sx-btn ghost sm" data-sx="ver-close">${ic('x')}Close</button></div>
+<div class="sx-rv"><div class="sx-rvinfo"><p><b>${chg ? 'New home pin' : wait ? 'Home pin' : 'Confirmed home'}:</b> ${esc(howText(ask))}${ask.submittedAt ? ' · sent ' + esc(when(ask.submittedAt)) : ''}</p>
+${chg ? `<p class="sx-muted">Their current home stays confirmed, with its truck, until you decide.</p>` : ''}
+<p><b>Address given:</b> ${esc(u.address || '-')}</p>${u.street ? `<p><b>Street given:</b> ${esc(u.street)}</p>` : ''}
+<p><b>Nearest route to the pin:</b> ${near ? esc(near.route.name) + ', ' + Math.round(near.d) + ' m away' : 'no route drawn yet'}</p>
+<p class="sx-muted">Exact home locations are for ward officials only. They never appear on the public map.</p></div>
 <div class="sx-form"><p class="sx-lbl">Home pin <span class="sx-muted" id="ver-pin">${esc(pinText(V))}</span></p><div class="sx-map" data-smap="verify"></div>
-<p class="sx-muted">Tap the map to place the home exactly.${V.proposed ? ' The grey pin is where the citizen placed it.' : ''}${V.lat != null ? ` <a href="${gmap([V.lat, V.lng])}" target="_blank" rel="noopener">Check in Google Maps</a>` : ''}</p>
+<p class="sx-muted">Tap the map to move the pin.<span id="ver-ref">${esc(refNote(V))}</span>${V.lat != null ? ` <a id="ver-gmap" href="${gmap([V.lat, V.lng])}" target="_blank" rel="noopener">Check in Google Maps</a>` : ''}</p>
 <div class="sx-f2"><label class="sx-lbl">Collection route<select class="sx-in big" data-vr="routeId"><option value="">Choose…</option>${R.map(x => `<option value="${esc(x.id)}"${x.id === V.routeId ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
-<label class="sx-lbl">Street<input class="sx-in big" data-vr="street" value="${esc(V.street)}" list="sx-streets" placeholder="e.g. 2nd Cross"><datalist id="sx-streets">${streets.map(x => `<option value="${esc(x)}">`).join('')}</datalist></label></div>
-<div class="sx-actions">${btn(ic('check') + 'Verify and link to the route', 'ver-ok', '', '', 'ver')}</div>
-<div class="sx-actions">${inp('ver-reason', 'Why not (the citizen sees this)', '', '320px')}${btn(ic('x') + 'Not verified', 'ver-no', '', 'ghost', 'ver')}</div></div></div></section>`;
+<label class="sx-lbl">Street (optional)<input class="sx-in big" data-vr="street" value="${esc(V.street)}" list="sx-streets" placeholder="e.g. 2nd Cross"><datalist id="sx-streets">${streets.map(x => `<option value="${esc(x)}">`).join('')}</datalist></label></div>
+${acts}</div></div></section>`;
 }
 
 /* complaints */
@@ -542,7 +569,7 @@ ${pinMode ? `<form class="sx-card sx-form" data-sxform="pin"><h3>${ic('user')} C
 </div><div>${officer ? `<section class="sx-card sx-form"><h3>${ic('recycle')} Recycling rates (₹ per kg)</h3><div class="sx-f3">${Object.keys(RC).map(k => `<label class="sx-lbl">${esc(en('rc_' + k, k))}<input class="sx-in big" type="number" min="0" step="1" data-rate="${esc(k)}" value="${esc(RC[k])}"></label>`).join('')}</div><div class="sx-actions">${btn(ic('check') + 'Save rates', 'rates-save', '', '', 'rates')}</div></section>
 <section class="sx-card"><div class="sx-row"><h3 class="grow">${ic('truck')} Simulated trucks</h3><button type="button" class="tog ${settings().sim ? 'on' : ''}" role="switch" aria-checked="${settings().sim}" aria-label="Simulated trucks" data-sx="sim"></button></div><p class="sx-muted">For presentations. Vehicles with no live GPS drive their routes; citizens see them marked "Simulated". Turn it off for real use.</p></section>
 <section class="sx-card sx-danger"><h3>${ic('alert')} Clear test data</h3><p class="sx-muted">Clear today's reports on the map, runs and missed-pickup alerts. Places go back to their starting colours.</p>${confirmBtn('Clear map reports', 'reset-map', '', 'ghost')}
-<p class="sx-muted">Also delete every complaint, pickup, recyclable booking, call-back, notification and notice. Citizen and staff accounts, ID proofs, vehicles and routes are kept.</p>${confirmBtn('Clear all activity', 'reset-all', '', 'ghost')}</section>` : ''}</div></div>`;
+<p class="sx-muted">Also delete every complaint, pickup, recyclable booking, call-back, notification and notice. Citizen and staff accounts, confirmed homes, vehicles and routes are kept.</p>${confirmBtn('Clear all activity', 'reset-all', '', 'ghost')}</section>` : ''}</div></div>`;
 }
 
 /* driver: my route, my location, my pickups */
@@ -632,17 +659,19 @@ function editPlace(id){
   Z.place = {id: p.id, k: p.k, lat: p.lat, lng: p.lng, name: Object.assign({}, p.name), note: Object.assign({}, p.note || {}), hours: Object.assign({}, p.hours || {}), accepts: Object.assign({}, p.accepts || {}), facts: p.facts || ''};
   render(true); const f = $('#staff .sx-mapcol'); if (f) f.scrollIntoView({block: 'start', behavior: 'smooth'});
 }
-async function openReview(id){
+function openReview(id){
   const s = Z.snap, all = [].concat(s.pending || [], Z.citizens || []);
   const u = all.find(x => x.id === id); if (!u) return;
-  const guess = routes().find(r => (r.streets || []).some(x => SEED.norm(x) === SEED.norm(u.street)));
-  const pin = u.home || u.verify.proposed || null;
-  Z.ver = {uid: u.id, user: u, photo: null, photoErr: '', proposed: u.verify.proposed || null, lat: pin ? pin[0] : null, lng: pin ? pin[1] : null,
-    routeId: u.routeId || (guess && guess.id) || (routes()[0] && routes()[0].id) || '', street: u.street || ''};
+  const {v, chg, ask} = askOf(u);
+  const pin = v.status === 'verified' && !chg ? (u.home || v.proposed || null) : (ask.proposed || u.home || null);
+  const near = pin ? nearestRouteTo(pin) : null;
+  const byStreet = routes().find(r => (r.streets || []).some(x => SEED.norm(x) === SEED.norm(u.street)));
+  let routeId = u.routeId || '';   // a new pin, or a citizen without a route yet: suggest the route nearest the pin
+  if (chg || !routeId) routeId = (near && near.d <= 400 && near.route.id) || (byStreet && byStreet.id) || routeId || (routes()[0] && routes()[0].id) || '';
+  Z.ver = {uid: u.id, user: u, ref: chg ? u.home : (v.status === 'pending' ? v.proposed : null), refTitle: chg ? 'Their current home' : 'Where the citizen placed it',
+    lat: pin ? pin[0] : null, lng: pin ? pin[1] : null, routeId, street: u.street || ''};
   delete FIT.verify; delete VIEWS.verify;
   render(true); window.scrollTo({top: 0, behavior: 'smooth'});
-  try { const r = await DATA.call('staffIdPhoto', u.id); if (Z.ver && Z.ver.uid === u.id){ Z.ver.photo = r.url; render(true); } }
-  catch (e){ if (Z.ver && Z.ver.uid === u.id){ Z.ver.photoErr = (e && e.message) || 'Could not open the photo.'; render(true); } }
 }
 async function loadCitizens(){
   Z.citizens = null; render(true);
@@ -673,8 +702,21 @@ document.addEventListener('click', e => {
     case 'vstatus': act('staffVehicleStatus', [id, v, ''], 'vs:' + id, id + ' is back in service.').then(() => pollFleet()); break;
     case 'ver-open': openReview(id); break;
     case 'ver-close': Z.ver = null; render(true); break;
-    case 'ver-ok': { const V = Z.ver; if (!V) break; act('staffVerify', [{uid: V.uid, approve: true, routeId: V.routeId, street: V.street, lat: V.lat, lng: V.lng}], 'ver', (V.user.name || 'The citizen') + ' is verified and can now track their truck.').then(r => { if (r){ Z.ver = null; if (Z.vf !== 'pending') loadCitizens(); render(true); } }); break; }
-    case 'ver-no': { const V = Z.ver, why = (Z.inp['ver-reason'] || '').trim(); if (!V) break; if (!why){ Z.err = 'Write the reason, so the citizen can fix it.'; render(true); break; } act('staffVerify', [{uid: V.uid, approve: false, reason: why}], 'ver', 'The citizen has been told why.').then(r => { if (r){ Z.ver = null; delete Z.inp['ver-reason']; if (Z.vf !== 'pending') loadCitizens(); render(true); } }); break; }
+    case 'ver-ok': {
+      const V = Z.ver; if (!V) break;
+      const {chg, wait} = askOf(V.user), who = V.user.name || 'The citizen';
+      act('staffVerify', [{uid: V.uid, action: 'approve', routeId: V.routeId, street: V.street, lat: V.lat, lng: V.lng}], 'ver',
+        chg ? who + "'s home is moved. Their truck follows the new pin." : wait ? who + "'s home is confirmed. They can now track their truck." : 'Saved.')
+        .then(r => { if (r){ Z.ver = null; if (Z.vf !== 'pending') loadCitizens(); render(true); } });
+      break;
+    }
+    case 'ver-no': case 'ver-remove': {
+      const V = Z.ver, why = (Z.inp['ver-reason'] || '').trim(); if (!V) break;
+      if (!why){ Z.err = 'Write the reason, so the citizen can fix it.'; render(true); break; }
+      act('staffVerify', [{uid: V.uid, action: a === 'ver-remove' ? 'remove' : 'reject', reason: why}], 'ver', a === 'ver-remove' ? 'The confirmation is taken back. The citizen has been told why.' : 'The citizen has been told why.')
+        .then(r => { if (r){ Z.ver = null; delete Z.inp['ver-reason']; if (Z.vf !== 'pending') loadCitizens(); render(true); } });
+      break;
+    }
     case 'evidence': (async () => {
       Z.ev[id] = {loading: true}; render(true);
       try { const r = await DATA.call('staffEvidence', id); Z.ev[id] = {who: r.who, whoId: r.whoId, video: r.video, url: r.photo || ''}; }

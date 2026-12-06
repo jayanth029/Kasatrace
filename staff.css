@@ -128,8 +128,9 @@ textarea.sx-in{resize:vertical}
 /* verification */
 .sx-review{margin-bottom:16px;border:2px solid var(--brand)}
 .sx-rv{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:18px;align-items:start}
-.sx-idph{display:grid;gap:8px}
-.sx-idph img{width:100%;max-height:520px;object-fit:contain;border-radius:12px;background:#111}
+.sx-rvinfo{display:grid;gap:8px;align-content:start}
+.sx-rvinfo p{margin:0}
+.sx-lead{margin:0 0 12px;max-width:80ch}
 
 /* tables */
 .sx-tablewrap{overflow-x:auto}

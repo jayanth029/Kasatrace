@@ -203,7 +203,6 @@ S('POST', '/api/staff/me/pin', (b, req, res, ctx) => svc.staffChangePin(ctx, b))
 S('GET', '/api/staff/snapshot', (b, req, res, ctx) => svc.staffSnapshot(ctx));
 S('GET', '/api/staff/fleet', (b, req, res, ctx) => svc.staffFleet(ctx));
 S('GET', '/api/staff/citizens', (b, req, res, ctx) => svc.staffCitizens(ctx, {q: req.query.get('q') || '', status: req.query.get('status') || ''}));
-S('GET', '/api/staff/citizens/:uid/id-photo', (b, req, res, ctx, p) => svc.staffIdPhoto(ctx, p));
 S('POST', '/api/staff/citizens/:uid/verify', (b, req, res, ctx, p) => svc.staffVerify(ctx, withId(b, p)));
 S('GET', '/api/staff/complaints/:id/evidence', (b, req, res, ctx, p) => svc.staffEvidence(ctx, p));
 S('POST', '/api/staff/complaints', (b, req, res, ctx) => svc.staffFileForCaller(ctx, b));
@@ -233,7 +232,6 @@ S('POST', '/api/staff/reset', (b, req, res, ctx) => svc.staffResetData(ctx, b));
 S('GET', '/api/staff/photos/:id', (b, req, res, ctx, p) => {
   const f = store.photoFile(p.id);
   if (!f || !fs.existsSync(f.file)) throw new KTError('not_found', 'Photo not found.', 404);
-  if (f.kind === 'id' && !['officer', 'agent'].includes(ctx.role)) throw new KTError('role', 'Only officers and call-centre agents see ID proofs.', 403);
   if (ctx.role === 'driver' && f.kind !== 'pickup') throw new KTError('role', 'Not available to drivers.', 403);
   send(res, 200, fs.readFileSync(f.file), {'Content-Type': f.mime, 'Cache-Control': 'private, max-age=3600'});
   return undefined;
@@ -304,6 +302,8 @@ async function handle(req, res){
 /* ---------- start ---------- */
 async function start(){
   await svc.ensureSeeded();
+  const purged = await svc.purgeIdProofs();   // ID proofs are no longer used: delete any still on file
+  if (purged) console.log(`  Deleted the ID proofs of ${purged} citizen(s): homes are now confirmed by location.`);
   let ticking = false;
   setInterval(() => { if (ticking) return; ticking = true; svc.tick({}).catch(e => console.error('[tick]', e.message)).finally(() => { ticking = false; }); }, 1500).unref();
   setInterval(() => store.sessionsPrune(), 3600000).unref();

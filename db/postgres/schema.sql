@@ -3,7 +3,7 @@
 --   * real types (timestamptz, jsonb, enums), foreign keys and checks
 --   * map positions as lat/lng, plus PostGIS geography columns and spatial indexes when PostGIS is installed
 --   * row-level security: a citizen sees only their own rows; staff see their ward;
---     ID and address proofs are seen only by ward officers and call-centre agents
+--     the home pins citizens send (homes are confirmed by location, no ID) are seen only by ward officers and call-centre agents
 --   * the business rules that belong in the database (7-day counts, red-to-yellow spots, one alert per street per day,
 --     one collection run per route per day, a verified home always has a pin and a route)
 -- The API sets who is asking at the start of each request:
@@ -39,7 +39,7 @@ DO $$ BEGIN
   CREATE TYPE channel            AS ENUM ('app', 'sms', 'call');
   CREATE TYPE staff_role         AS ENUM ('officer', 'driver', 'agent', 'marshal');
   CREATE TYPE verify_status      AS ENUM ('none', 'pending', 'verified', 'rejected');
-  CREATE TYPE id_proof           AS ENUM ('voter', 'dl', 'aadhaar', 'ration', 'bill');   -- any address proof; Aadhaar only masked
+  CREATE TYPE home_method        AS ENUM ('gps', 'map');   -- the phone's current location, or a pin placed by hand (no ID is ever used)
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 -- ---------- wards and people ----------
@@ -59,13 +59,13 @@ CREATE TABLE IF NOT EXISTS users (                      -- citizens
   phone       text NOT NULL UNIQUE CHECK (phone ~ '^[0-9]{10}$'),
   name        text NOT NULL DEFAULT '' CHECK (length(name) <= 60),
   address     text NOT NULL DEFAULT '' CHECK (length(address) <= 300),
-  street      text NOT NULL DEFAULT '' CHECK (length(street) <= 60),     -- set by officials on verification
+  street      text NOT NULL DEFAULT '' CHECK (length(street) <= 60),     -- the citizen's street: groups "auto didn't come" reports
   street_key  text GENERATED ALWAYS AS (lower(btrim(regexp_replace(street, '\s+', ' ', 'g')))) STORED,
   ward_id     text REFERENCES wards(id),
   lang        text NOT NULL DEFAULT 'en' CHECK (lang IN ('en', 'hi', 'kn')),
   prefs       jsonb NOT NULL DEFAULT '{"two": true, "start": true, "five": true, "via": "app"}',
   verify_status verify_status NOT NULL DEFAULT 'none',
-  route_id    text,                                      -- the collection route officials linked the home to
+  route_id    text,                                      -- the collection route: matched from the phone's location, or set by the ward office
   home_lat    double precision CHECK (home_lat BETWEEN -90 AND 90),
   home_lng    double precision CHECK (home_lng BETWEEN -180 AND 180),
   verified_at timestamptz,
@@ -111,7 +111,7 @@ CREATE TABLE IF NOT EXISTS photos (
   id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id     text REFERENCES users(id) ON DELETE SET NULL,
   staff_id    text REFERENCES staff(id) ON DELETE SET NULL,
-  purpose     text NOT NULL CHECK (purpose IN ('proof', 'pickup', 'id', 'clean')),   -- 'id': an ID or address proof, kept on file
+  purpose     text NOT NULL CHECK (purpose IN ('proof', 'pickup', 'clean')),   -- no ID proofs are ever stored
   storage_key text NOT NULL,
   mime        text NOT NULL CHECK (mime IN ('image/jpeg', 'image/png', 'image/webp', 'video/mp4')),
   bytes       integer NOT NULL CHECK (bytes > 0 AND bytes <= 20 * 1024 * 1024),
@@ -119,22 +119,33 @@ CREATE TABLE IF NOT EXISTS photos (
   created_at  timestamptz NOT NULL DEFAULT now()
 );
 
--- ---------- home verification: the proof, the pin and the decision, kept on file ----------
+-- ---------- home confirmation by location (no ID): the pin, how it was given, and the decision ----------
+-- The phone's current location, accurate to 100 m and within 150 m of a route's path, confirms a home at once (auto).
+-- A pin placed by hand, or a location far from every route, waits for a ward officer or call-centre agent.
 CREATE TABLE IF NOT EXISTS verifications (
   id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   user_id       text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  id_type       id_proof NOT NULL,
-  photo_id      uuid NOT NULL REFERENCES photos(id),
-  proposed_lat  double precision, proposed_lng double precision,   -- where the citizen put the pin
+  method        home_method NOT NULL,
+  accuracy_m    integer CHECK (accuracy_m >= 0),           -- what the phone reported, for 'gps'
+  proposed_lat  double precision NOT NULL CHECK (proposed_lat BETWEEN -90 AND 90),
+  proposed_lng  double precision NOT NULL CHECK (proposed_lng BETWEEN -180 AND 180),
+  near_route_id text,                                      -- the route whose path passes closest, and how far
+  near_route_m  integer CHECK (near_route_m >= 0),
+  is_move       boolean NOT NULL DEFAULT false,            -- a confirmed citizen moving house: their current home stays until this is decided
   address       text NOT NULL DEFAULT '',
   street        text NOT NULL DEFAULT '',
   status        verify_status NOT NULL DEFAULT 'pending' CHECK (status <> 'none'),
+  auto          boolean NOT NULL DEFAULT false,            -- confirmed at once from the phone's location
   submitted_at  timestamptz NOT NULL DEFAULT now(),
   reviewed_at   timestamptz,
   reviewed_by   text REFERENCES staff(id),
   reason        text NOT NULL DEFAULT '' CHECK (length(reason) <= 200),
   CHECK (status <> 'rejected' OR reason <> ''),          -- the citizen is always told why
-  CHECK ((status = 'pending') = (reviewed_at IS NULL))
+  CHECK ((status = 'pending') = (reviewed_at IS NULL)),
+  CHECK (method = 'gps' OR accuracy_m IS NULL),
+  -- only an accurate phone location close to a route confirms itself; everything else is decided by a person
+  CHECK (NOT auto OR (method = 'gps' AND accuracy_m <= 100 AND near_route_m <= 150 AND status = 'verified' AND reviewed_by IS NULL)),
+  CHECK (auto OR status = 'pending' OR reviewed_by IS NOT NULL)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS verifications_one_pending ON verifications (user_id) WHERE status = 'pending';
 
@@ -483,12 +494,14 @@ END $$;
 DROP TRIGGER IF EXISTS spot_reports_rewatch ON spot_reports;
 CREATE TRIGGER spot_reports_rewatch AFTER INSERT ON spot_reports FOR EACH ROW EXECUTE FUNCTION spot_rewatch();
 
--- Deciding a verification updates the citizen: verified homes get their pin, street and route; a rejection leaves them unverified.
+-- A home pin waiting for the ward office makes the citizen 'pending', and one not accepted makes them 'rejected',
+-- unless their home is already confirmed (moving house keeps the current home until the new pin is decided).
+-- Confirming a home (at once from the phone's location, or by the office) sets the citizen's pin and route in the same transaction.
 CREATE OR REPLACE FUNCTION verification_decided() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF TG_OP = 'INSERT' THEN
+  IF TG_OP = 'INSERT' AND NEW.status = 'pending' THEN
     UPDATE users SET verify_status = 'pending' WHERE id = NEW.user_id AND verify_status <> 'verified';
-  ELSIF NEW.status <> OLD.status AND NEW.status = 'rejected' THEN
+  ELSIF TG_OP = 'UPDATE' AND NEW.status <> OLD.status AND NEW.status = 'rejected' THEN
     UPDATE users SET verify_status = 'rejected' WHERE id = NEW.user_id AND verify_status <> 'verified';
   END IF;
   RETURN NEW;
@@ -572,11 +585,8 @@ DROP POLICY IF EXISTS own_insert ON evidence;
 CREATE POLICY own_insert ON evidence FOR INSERT TO kasatrace_api WITH CHECK (user_id = kasatrace.me());
 DROP POLICY IF EXISTS staff_rows ON evidence;
 CREATE POLICY staff_rows ON evidence TO kasatrace_api USING (kasatrace.staff_role() IN ('officer', 'agent', 'marshal')) WITH CHECK (kasatrace.staff_role() IN ('officer', 'agent', 'marshal'));
--- ID and address proofs: ward officers and call-centre agents only. A citizen sees the status of their own, not anyone else's.
+-- Home pins: ward officers and call-centre agents only. A citizen sees their own, not anyone else's.
 DROP POLICY IF EXISTS staff_rows ON verifications;
 CREATE POLICY staff_rows ON verifications TO kasatrace_api USING (kasatrace.staff_role() IN ('officer', 'agent')) WITH CHECK (kasatrace.staff_role() IN ('officer', 'agent'));
-DROP POLICY IF EXISTS staff_rows ON photos;
-CREATE POLICY staff_rows ON photos TO kasatrace_api USING (kasatrace.staff_role() IS NOT NULL AND (purpose <> 'id' OR kasatrace.staff_role() IN ('officer', 'agent')))
-  WITH CHECK (kasatrace.staff_role() IS NOT NULL);
 
 COMMIT;

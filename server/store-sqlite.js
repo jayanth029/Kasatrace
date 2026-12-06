@@ -160,13 +160,18 @@ function openStore(opts){
       const id = 'ph_' + crypto.randomBytes(9).toString('hex');
       const file = id + '.' + MIME_EXT[m[1]];
       fs.writeFileSync(path.join(uploads, file), buf);
-      const kind = meta && ['proof', 'pickup', 'id'].includes(meta.kind) ? meta.kind : 'proof';
+      const kind = meta && ['proof', 'pickup'].includes(meta.kind) ? meta.kind : 'proof';
       run('INSERT INTO photos (id, kind, user_id, ref_id, mime, bytes, path, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
           id, kind, meta && meta.uid || null, meta && meta.ref || null, m[1], buf.length, file, Date.now());
       return id;
     },
     async photoUrl(id){ return '/api/staff/photos/' + encodeURIComponent(id); },
     photoFile(id){ const r = get('SELECT * FROM photos WHERE id = ?', id); return r ? {file: path.join(uploads, r.path), mime: r.mime, kind: r.kind} : null; },
+    async deletePhoto(id){
+      const r = get('SELECT path FROM photos WHERE id = ?', id);
+      if (r){ run('DELETE FROM photos WHERE id = ?', id); try { fs.unlinkSync(path.join(uploads, r.path)); } catch (e) { /* already gone */ } }
+      return true;
+    },
 
     /* map */
     async getSpot(id){ return spotOf(get('SELECT * FROM spots WHERE id = ?', id)); },
@@ -323,7 +328,7 @@ function openStore(opts){
       tx(() => {
         ['spot_reports', 'missed_reports', 'missed_alerts', 'runs'].forEach(t => run(`DELETE FROM ${t}`));
         if (scope === 'all') ['complaint_events', 'evidence', 'complaints', 'pickups', 'recyclable_sales', 'callbacks', 'notifications', 'notices', 'vehicle_positions'].forEach(t => run(`DELETE FROM ${t}`));
-        if (scope === 'all') run("DELETE FROM photos WHERE kind <> 'id'");
+        if (scope === 'all') run('DELETE FROM photos');
       });
       if (scope === 'all'){
         const keep = new Set(all("SELECT path FROM photos").map(r => r.path));

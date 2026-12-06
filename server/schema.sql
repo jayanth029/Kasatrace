@@ -20,13 +20,15 @@ CREATE TABLE IF NOT EXISTS users (         -- citizens
   phone        TEXT NOT NULL UNIQUE CHECK (length(phone) = 10),
   name         TEXT NOT NULL DEFAULT '',
   address      TEXT NOT NULL DEFAULT '',
-  street       TEXT NOT NULL DEFAULT '',   -- assigned by officials once verified
+  street       TEXT NOT NULL DEFAULT '',   -- the citizen's street: groups "auto didn't come" reports
   street_key   TEXT NOT NULL DEFAULT '',
   ward_id      TEXT,
   prefs_json   TEXT NOT NULL DEFAULT '{}', -- {two, start, five, via: app|sms|call}
-  verify_json  TEXT NOT NULL DEFAULT '{"status":"none"}',  -- {status: none|pending|verified|rejected, idType, idPhotoId, submittedAt, proposed, reviewedAt, reviewedBy, reason}
-  route_id     TEXT,                       -- the collection route officials assigned
-  home_lat     REAL,                       -- the home pin officials confirmed
+  verify_json  TEXT NOT NULL DEFAULT '{"status":"none"}',  -- home confirmed by location, no ID: {status: none|pending|verified|rejected,
+                                           --   method: gps|map, acc (metres), by: gps|office, submittedAt, proposed [lat, lng], near {routeId, m},
+                                           --   reviewedAt, reviewedBy, reason, next (a new hand-placed pin waiting; the current home stays), nextReason}
+  route_id     TEXT,                       -- the collection route: matched from the phone's location, or set by the ward office
+  home_lat     REAL,                       -- the confirmed home pin
   home_lng     REAL,
   created_at   INTEGER NOT NULL
 );
@@ -88,10 +90,10 @@ CREATE TABLE IF NOT EXISTS spot_reports (  -- every sighting at a place (7-day b
 CREATE INDEX IF NOT EXISTS spot_reports_spot_at ON spot_reports(spot_id, at);
 CREATE INDEX IF NOT EXISTS spot_reports_at ON spot_reports(at);
 
--- ---------- photos (proof, pickups, ID / address proof) ----------
+-- ---------- photos (complaint proof, pickups); no ID proofs are kept ----------
 CREATE TABLE IF NOT EXISTS photos (
   id          TEXT PRIMARY KEY,
-  kind        TEXT NOT NULL CHECK (kind IN ('proof', 'pickup', 'id')),
+  kind        TEXT NOT NULL CHECK (kind IN ('proof', 'pickup')),
   user_id     TEXT,
   ref_id      TEXT,
   mime        TEXT NOT NULL,

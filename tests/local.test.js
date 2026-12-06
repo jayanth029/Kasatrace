@@ -15,7 +15,6 @@ const srv = http.createServer((req, res) => {   // a plain static host
   if (!f.startsWith(ROOT + path.sep) || /[\\/](server|tests|db|\.git)[\\/]/.test(f) || !fs.existsSync(f) || fs.statSync(f).isDirectory()){ res.writeHead(404); return res.end('not found'); }
   res.writeHead(200, {'Content-Type': TYPES[path.extname(f)] || 'application/octet-stream'}); res.end(fs.readFileSync(f));
 });
-const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const wait = ms => new Promise(r => setTimeout(r, ms));
 let n = 0; const ok = m => console.log('  ok  ' + (++n) + '. ' + m);
 
@@ -42,11 +41,12 @@ srv.listen(0, '127.0.0.1', async () => {
     ok('Hindi citizen logs in; the data stays in this browser');
 
     await click(A, '#hero [data-v="verify"]');
-    await click(A, '[data-act="vf-type"][data-v="ration"]');
-    await A.setInputFiles('input[data-change="vf-file"]', {name: 'ration.png', mimeType: 'image/png', buffer: PNG});
-    await click(A, '[data-act="vf-loc"]'); await A.waitForSelector('#vf-locmsg .ic');
+    const vm = A.locator('[data-map="verify"]'); await vm.waitFor();
+    const box = await vm.boundingBox();
+    await vm.click({position: {x: box.width * 0.47, y: box.height * 0.55}});
+    await A.waitForSelector('#vf-locmsg .ic');
     await click(A, '[data-act="vf-send"]'); await A.waitForSelector('.done-ic.wait');
-    ok('she sends a ration card as address proof with her home pin');
+    ok('she places her home pin on the map by hand (no ID); it waits for the ward office');
 
     await S.goto(BASE + '/#staff');
     await S.waitForSelector('.sx-hint');
@@ -55,11 +55,11 @@ srv.listen(0, '127.0.0.1', async () => {
     await S.waitForSelector('.sx-tabs');
     await click(S, '.sx-tabs [data-v="verify"]');
     await click(S, '[data-sx="ver-open"]');
-    await S.waitForSelector('.sx-idph img');
+    await S.waitForSelector('[data-smap="verify"]');
     await S.fill('[data-vr="street"]', '3rd Cross');
     await click(S, '[data-sx="ver-ok"]');
     await S.waitForSelector('#sx-flash');
-    ok('staff tab: first login admin/4321 (shown only in browser-only mode); the officer verifies her');
+    ok('staff tab: first login admin/4321 (shown only in browser-only mode); the officer confirms her home pin');
 
     await click(S, '.sx-tabs [data-v="live"]');
     await click(S, '[data-sx="sim"]');

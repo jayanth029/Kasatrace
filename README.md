@@ -10,15 +10,15 @@ It is one website with two versions, switched from the bar at the top of every p
 
 In **English, Hindi and Kannada**, built for ages 18 to 75: large text, read-aloud, voice typing, light and dark mode. It works on phones and on computers.
 
-1. **Verify your home.** Send a photo of any address proof (voter ID, driving licence, masked Aadhaar, ration card, or an electricity or water bill) and your location. The ward office checks it, pins your home on the map and links you to your area's route. The proof stays on file and only ward officials can see it.
-2. **Your area truck, live.** Verified homes see their own area's truck moving on the street map, with "reaches your home in about N minutes", a start alert and a 5-minute alert. If the truck breaks down, you are told at once, and when the ward office sends another truck, the map follows the new one.
+1. **Confirm your home, no ID needed.** Stand at home and tap *Use my current location*. If the phone's location is accurate to 100 m and close to a collection route, your home is confirmed at once and linked to that route's truck. If the phone can't share its location, tap your home on the map instead; the ward office checks that pin first. Your exact location is seen only by ward officials, never on the public map.
+2. **Your area truck, live.** Confirmed homes see their own area's truck moving on the street map, with "reaches your home in about N minutes", a start alert and a 5-minute alert. If the truck breaks down, you are told at once, and when the ward office sends another truck, the map follows the new one.
 3. **Report a problem** with a photo and "My location now". Track it as staff act on it, and get a 7-day "still clean?" check.
 4. **Waste map** on OpenStreetMap: green = give waste here, red = cleaned, no dumping, yellow = watched. Citizens' reports appear as anonymous pins.
 5. **Book a pickup**: snap a photo and AI estimates the weight. Free from 7 kg; Rs 20 for each kg short of 7. The vehicle shows on the map on its way, and the driver's weighed kg sets the final price.
 6. **The auto didn't come**: when 3 homes on a street report it, the collection team is alerted.
 7. **Sell recyclables**, paid by UPI after weighing, and **KasaMitra**, the AI helper.
 
-People who haven't verified yet can use everything except truck tracking.
+People who haven't confirmed their home yet can use everything except truck tracking. Moving house? Share the new location any time; a hand-placed pin keeps your current home (and its truck) until the office checks it.
 
 ## Staff version
 
@@ -26,9 +26,9 @@ Each staff member logs in with their own **staff ID and PIN**, and sees only wha
 
 | Role | What they do |
 |---|---|
-| **Ward officer** | Live map of every truck; verify citizens' ID proofs and pin their homes; assign and close complaints; send a replacement when a truck breaks down; add and move map places; manage vehicles, routes (drawn on the map or taken from a day's GPS trail) and the weekly schedule; add staff; send notices; set recycling rates; turn simulated trucks on for presentations |
+| **Ward officer** | Live map of every truck; check the home pins citizens place by hand (and take back a wrong one); assign and close complaints; send a replacement when a truck breaks down; add and move map places; manage vehicles, routes (drawn on the map or taken from a day's GPS trail) and the weekly schedule; add staff; send notices; set recycling rates; turn simulated trucks on for presentations |
 | **Driver** | The phone becomes the truck's GPS tracker: start and end collection, share location, report a breakdown, see their pickups with directions, weigh and finish |
-| **Call-centre agent** | Call-backs, home verification, file a complaint for someone who phoned in, pickups, notices, and the live map to answer "where is the truck?" |
+| **Call-centre agent** | Call-backs, home checks, file a complaint for someone who phoned in, pickups, notices, and the live map to answer "where is the truck?" |
 | **Marshal** | Complaints assigned to them, and cleaning up places, with a photo of the result |
 
 ## Run it on your laptop, with a public link for phones
@@ -67,7 +67,7 @@ It prints a link like `https://some-words.trycloudflare.com`. Share that link: c
 - **Fleet and routes**: put in your real vehicle numbers, and draw each route along its streets (or have the driver run it once with location on, then use *Use today's GPS trail*).
 - **Places**: check the 8 starting places and move their pins if needed.
 
-**5. Citizens** open the link, choose a language, log in with their mobile number and the code **1234**, and send their proof from *Verify my home*.
+**5. Citizens** open the link, choose a language, log in with their mobile number and the code **1234**, then tap *Confirm my home* and *Use my current location* while at home.
 
 Good to know:
 
@@ -80,12 +80,12 @@ Good to know:
 ## Presentation tips
 
 - **Simulated trucks**: in the staff version, *Live map*, switch on **Simulated trucks**. Vehicles without live GPS then drive their routes, so the citizen's map has a moving truck even when nobody is driving. Citizens see them marked *Simulated*. Switch it off for real use.
-- **Clear test data**: *Settings* > *Clear test data* removes test complaints, pickups and notices, and keeps accounts, ID proofs, vehicles and routes.
+- **Clear test data**: *Settings* > *Clear test data* removes test complaints, pickups and notices, and keeps accounts, confirmed homes, vehicles and routes.
 
 ## Try it in 3 minutes (two phones, or two browser windows)
 
-1. **Citizen:** log in, tap *Verify my home*, choose a proof, add a photo, tap *Use my location*, send.
-2. **Ward officer:** *Verification*, then *Review*: the proof and the home pin show. Choose the route, type the street, then *Verify and link to the route*. The citizen's phone updates at once.
+1. **Citizen:** log in, tap *Confirm my home*, then *Use my current location* and *Confirm my home*. Near a route, the home is confirmed at once and *Daily Kasa* shows the area truck. (On a computer without GPS, tap the home on the map instead and send it to the ward office.)
+2. **Ward officer:** *Home checks* lists pins placed by hand. *Check the pin*: the pin, the nearest route and the address show. Move the pin if needed, pick the route, then *Confirm the home*. The citizen's phone updates at once.
 3. **Driver** (add one in *Staff*, linked to KA 02 HF 2290): log in on a phone, *Start collection*. The citizen's *Daily Kasa* shows the truck and its ETA.
 4. **Driver:** *Report breakdown*. The citizen is told. **Officer:** on *Live map* the route turns red; choose the spare and *Send this vehicle*. The citizen's map follows the new truck.
 5. **Citizen:** *Report* > *My location now* with a photo. **Officer:** assign it to a marshal; the **marshal** resolves it with a photo.
@@ -123,14 +123,14 @@ tests/                                  API, AI, browser and browser-only tests
 ## Tests
 
 ```bash
-npm test                 # 33 API checks (citizen, 4 staff roles, verification, GPS, breakdowns, privacy) + 5 AI request checks
-npm run test:browser     # 15 checks in real browsers: citizen, officer, driver, agent and marshal at once; plus browser-only mode (needs Playwright)
+npm test                 # 36 API checks (citizen, 4 staff roles, home confirmation by location, GPS, breakdowns, privacy) + 5 AI request checks
+npm run test:browser     # 16 checks in real browsers: citizen, officer, driver, agent and marshal at once; plus browser-only mode (needs Playwright)
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/postgres/schema.sql -f db/postgres/test.sql   # PostgreSQL rules and row-level security
 ```
 
 ## Privacy
 
-- ID and address proofs are seen only by ward officers and call-centre agents, never by drivers, marshals or other citizens.
+- No ID is ever asked for or stored. A home is confirmed by its location, and exact home locations are seen only by ward officers and call-centre agents, never by drivers, marshals or other citizens.
 - Proof photos and the house, vehicle or staff numbers citizens give are evidence for officials only.
 - The public map shows anonymous reports: no names, phone numbers or photos, and never reports about a person or a staff member.
-- A citizen sees only their own area's truck, and only after their home is verified.
+- A citizen sees only their own area's truck, and only after their home is confirmed.

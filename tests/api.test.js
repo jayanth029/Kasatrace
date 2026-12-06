@@ -1,4 +1,4 @@
-/* End-to-end test of the KasaTrace server: citizens, the four staff roles, ID verification,
+/* End-to-end test of the KasaTrace server: citizens, the four staff roles, homes confirmed by location (no ID),
    live truck tracking, breakdowns and replacement trucks, with a fresh database.
    Run: npm test */
 'use strict';
@@ -26,6 +26,9 @@ const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
 const HOME = [12.9233, 77.5207];          // a home on Block A (route rt1)
 const FAR = [12.9262, 77.5180];           // the start of route rt1: about 10 minutes away
 const NEAR = [12.9238, 77.5195];          // on the route, about a minute before the home
+const BLOCK_B = [12.9300, 77.5220];       // a home on Block B (route rt2)
+const OFF_ROUTE = [12.9195, 77.5240];     // inside the ward, but more than 150 m from every route
+const MOVED = [12.9255, 77.5230];         // a new home on Block A
 
 function client(){
   const jar = {};
@@ -106,12 +109,28 @@ async function step(name, fn){ await fn(); passed++; console.log('  ok  ' + name
       assert.equal(t.verified, false); assert.equal(t.vehicle, null); assert.equal(t.route, null);
     });
 
-    await step('citizen sends an ID / address proof with a proposed home pin', async () => {
-      assert.equal((await A('POST', '/api/me/verify', {idType: 'voter'})).status, 400, 'photo needed');
-      assert.equal((await A('POST', '/api/me/verify', {idType: 'passport', photo: PNG})).status, 400, 'unknown ID type');
-      const u = ok(await A('POST', '/api/me/verify', {idType: 'voter', photo: PNG, lat: HOME[0], lng: HOME[1], street: '2nd Cross'}));
-      assert.equal(u.verify.status, 'pending'); assert.equal(u.verified, false);
-      ok(await B('POST', '/api/me/verify', {idType: 'bill', photo: PNG, street: '2nd Cross'}));
+    await step('citizen confirms their home with the phone\'s location (no ID): accurate and near a route = confirmed at once', async () => {
+      assert.equal((await A('POST', '/api/me/verify', {})).status, 400, 'a location is needed');
+      const out = await A('POST', '/api/me/verify', {method: 'gps', lat: 12.9716, lng: 77.5946, acc: 10});
+      assert.equal(out.status, 400); assert.equal(out.data.error.code, 'outside', 'outside the ward');
+      const weak = ok(await A('POST', '/api/me/verify', {method: 'gps', lat: HOME[0], lng: HOME[1], acc: 180}));
+      assert.equal(weak.verified, false); assert.equal(weak.verify.status, 'pending'); assert.equal(weak.verify.method, 'map', 'a weak fix counts as a hand pin');
+      const u = ok(await A('POST', '/api/me/verify', {method: 'gps', lat: HOME[0], lng: HOME[1], acc: 25, street: '2nd Cross'}));
+      assert.equal(u.verified, true); assert.equal(u.verify.status, 'verified'); assert.equal(u.verify.by, 'gps'); assert.equal(u.verify.method, 'gps');
+      assert.equal(u.routeId, 'rt1'); assert.equal(u.routeName, 'Ideal Homes, Block A'); assert.deepEqual(u.home, HOME);
+      const b = ok(await A('GET', '/api/me/bootstrap'));
+      assert.equal(b.user.verified, true); assert.equal(b.route.id, 'rt1'); assert.ok(b.route.path.length > 2);
+      assert.ok(b.streets.includes('2nd Cross') && b.streets.includes('1st Main'), 'the street list for suggestions');
+      assert.equal(ok(await A('PATCH', '/api/me', {street: '3rd Cross'})).street, '3rd Cross', 'citizens keep their street up to date');
+      ok(await A('PATCH', '/api/me', {street: '2nd Cross'}));
+    });
+
+    await step('a pin placed by hand, or a location far from every route, waits for the ward office', async () => {
+      const b = ok(await B('POST', '/api/me/verify', {method: 'map', lat: BLOCK_B[0], lng: BLOCK_B[1], street: '1st Main'}));
+      assert.equal(b.verified, false); assert.equal(b.verify.status, 'pending'); assert.equal(b.verify.method, 'map');
+      const c = ok(await C('POST', '/api/me/verify', {method: 'gps', lat: OFF_ROUTE[0], lng: OFF_ROUTE[1], acc: 15}));
+      assert.equal(c.verified, false); assert.equal(c.verify.status, 'pending'); assert.equal(c.verify.method, 'gps');
+      assert.equal(ok(await B('GET', '/api/me/track')).vehicle, null, 'no tracking until the office checks it');
     });
 
     await step('staff login: wrong PIN refused, admin/4321 accepted', async () => {
@@ -120,7 +139,10 @@ async function step(name, fn){ await fn(); passed++; console.log('  ok  ' + name
       assert.equal(r.staff.role, 'officer');
       const s = ok(await OFF('GET', '/api/staff/snapshot'));
       assert.equal(s.overview.pendingVerify, 2);
-      assert.equal(s.pending.length, 2); assert.ok(s.pending.every(p => p.verify.hasPhoto));
+      assert.equal(s.pending.length, 2);
+      assert.ok(s.pending.every(p => !('idType' in p.verify) && !('idPhotoId' in p.verify) && !('hasPhoto' in p.verify)), 'no ID anywhere');
+      const pb = s.pending.find(p => p.phone === '9000000002');
+      assert.equal(pb.verify.method, 'map'); assert.equal(pb.verify.near.routeId, 'rt2'); assert.deepEqual(pb.verify.proposed, BLOCK_B);
       assert.equal(s.routes.length, 2); assert.equal(s.vehicles.length, 4);
     });
 
@@ -152,37 +174,67 @@ async function step(name, fn){ await fn(); passed++; console.log('  ok  ' + name
       assert.ok(Array.isArray(m.complaints)); assert.equal(m.pending, undefined); assert.equal(m.callbacks, undefined);
     });
 
-    await step('ID proofs: officer and agent can open them, driver and marshal cannot', async () => {
-      const r = ok(await AGT('GET', '/api/staff/citizens/U00001/id-photo'));
-      assert.equal(r.idType, 'voter');
-      const img = await AGT('GET', r.url);
-      assert.equal(img.status, 200); assert.equal(img.headers.get('content-type'), 'image/png');
-      assert.equal((await DRV('GET', r.url)).status, 403);
-      assert.equal((await MAR('GET', r.url)).status, 403);
-      assert.equal((await DRV('GET', '/api/staff/citizens/U00001/id-photo')).status, 403);
-      assert.equal((await A('GET', r.url)).status, 401, 'citizens cannot fetch photos');
+    await step('no ID proofs: the old ID photo route is gone, and ID photos left from before are deleted', async () => {
+      assert.equal((await AGT('GET', '/api/staff/citizens/U00002/id-photo')).status, 404);
+      // a citizen record from the ID-proof version, with its photo on file
+      const pid = await server.store.putPhoto(PNG, {kind: 'proof', uid: 'U00003', ref: 'U00003'});
+      const file = server.store.photoFile(pid).file;
+      const old = await server.store.getUser('U00003');
+      old.verify = Object.assign({}, old.verify, {idType: 'voter', idPhotoId: pid, hasPhoto: true});
+      await server.store.saveUser(old);
+      assert.equal(await server.svc.purgeIdProofs(), 1);
+      assert.equal(server.store.photoFile(pid), null); assert.equal(fs.existsSync(file), false);
+      const now = await server.store.getUser('U00003');
+      assert.equal(now.verify.idType, undefined); assert.equal(now.verify.idPhotoId, undefined);
+      assert.equal(now.verify.status, 'pending'); assert.deepEqual(now.verify.proposed, OFF_ROUTE, 'the home pin stays');
     });
 
-    await step('agent verifies a citizen: home pin, street and route; the citizen is told', async () => {
+    await step('agent checks the hand-placed pin: confirms it with the route; the citizen is told', async () => {
       const list = ok(await AGT('GET', '/api/staff/citizens?status=pending'));
       assert.equal(list.length, 2);
-      assert.equal((await AGT('POST', '/api/staff/citizens/U00001/verify', {approve: true, routeId: 'nope'})).status, 400);
-      const v = ok(await AGT('POST', '/api/staff/citizens/U00001/verify', {approve: true, routeId: 'rt1', street: '2nd Cross', lat: HOME[0], lng: HOME[1]}));
-      assert.equal(v.verify.status, 'verified'); assert.deepEqual(v.home, HOME);
-      const b = ok(await A('GET', '/api/me/bootstrap'));
-      assert.equal(b.user.verified, true); assert.equal(b.user.routeId, 'rt1'); assert.equal(b.route.id, 'rt1'); assert.ok(b.route.path.length > 2);
-      assert.ok(b.notifs.find(n => n.tk === 'nt_ver_ok_t'));
-      assert.equal((await A('PATCH', '/api/me', {street: '9th Cross'})).data.street, '2nd Cross', 'the verified street stays');
+      assert.equal((await AGT('POST', '/api/staff/citizens/U00002/verify', {action: 'approve', routeId: 'nope'})).status, 400);
+      const v = ok(await AGT('POST', '/api/staff/citizens/U00002/verify', {action: 'approve', routeId: 'rt2', lat: BLOCK_B[0], lng: BLOCK_B[1]}));
+      assert.equal(v.verify.status, 'verified'); assert.equal(v.verify.by, 'office'); assert.deepEqual(v.home, BLOCK_B); assert.equal(v.street, '1st Main');
+      const b = ok(await B('GET', '/api/me/bootstrap'));
+      assert.equal(b.user.verified, true); assert.equal(b.user.routeId, 'rt2'); assert.ok(b.notifs.find(n => n.tk === 'nt_ver_ok_t'));
     });
 
-    await step('agent rejects an unclear proof with a reason; the citizen can send again', async () => {
-      assert.equal((await AGT('POST', '/api/staff/citizens/U00002/verify', {approve: false})).status, 400);
-      const v = ok(await AGT('POST', '/api/staff/citizens/U00002/verify', {approve: false, reason: 'Photo is blurred'}));
+    await step('agent says why a pin is not accepted; the citizen can share their location again', async () => {
+      assert.equal((await AGT('POST', '/api/staff/citizens/U00003/verify', {action: 'reject'})).status, 400, 'a reason is needed');
+      const v = ok(await AGT('POST', '/api/staff/citizens/U00003/verify', {action: 'reject', reason: 'That is the depot, not a home'}));
       assert.equal(v.verify.status, 'rejected');
+      const c = ok(await C('GET', '/api/me/bootstrap'));
+      assert.equal(c.user.verify.reason, 'That is the depot, not a home'); assert.ok(c.notifs.find(n => n.tk === 'nt_ver_no_t'));
+      assert.equal(ok(await C('GET', '/api/me/track')).vehicle, null);
+      assert.equal(ok(await C('POST', '/api/me/verify', {method: 'map', lat: HOME[0], lng: HOME[1]})).verify.status, 'pending');
+    });
+
+    await step('moving house: a new hand pin waits while the current home keeps its truck; the office moves it or says why not', async () => {
+      const u = ok(await B('POST', '/api/me/verify', {method: 'map', lat: MOVED[0], lng: MOVED[1]}));
+      assert.equal(u.verified, true, 'still confirmed'); assert.equal(u.routeId, 'rt2'); assert.equal(u.verify.next.method, 'map');
+      assert.equal(ok(await B('GET', '/api/me/track')).route.id, 'rt2', 'still tracking the current home');
+      const s = ok(await OFF('GET', '/api/staff/snapshot'));
+      assert.ok(s.pending.find(p => p.id === 'U00002' && p.verify.next), 'the change waits for the office');
+      ok(await OFF('POST', '/api/staff/citizens/U00002/verify', {action: 'reject', reason: 'Please place it on your gate'}));
+      let b = ok(await B('GET', '/api/me/bootstrap'));
+      assert.equal(b.user.verified, true); assert.equal(b.user.verify.next, null); assert.equal(b.user.verify.nextReason, 'Please place it on your gate');
+      assert.ok(b.notifs.find(n => n.tk === 'nt_ver_chg_no_t'));
+      ok(await B('POST', '/api/me/verify', {method: 'map', lat: MOVED[0], lng: MOVED[1]}));
+      const v = ok(await OFF('POST', '/api/staff/citizens/U00002/verify', {action: 'approve', routeId: 'rt1', lat: MOVED[0], lng: MOVED[1]}));
+      assert.deepEqual(v.home, MOVED); assert.equal(v.routeId, 'rt1'); assert.equal(v.verify.next, null);
+      // moving by the phone's location needs nobody: back to Block B at once
+      const g = ok(await B('POST', '/api/me/verify', {method: 'gps', lat: BLOCK_B[0], lng: BLOCK_B[1], acc: 30}));
+      assert.equal(g.routeId, 'rt2'); assert.deepEqual(g.home, BLOCK_B); assert.equal(g.verify.by, 'gps');
+    });
+
+    await step('the office can take back a confirmation, with a reason; tracking stops', async () => {
+      assert.equal((await OFF('POST', '/api/staff/citizens/U00002/verify', {action: 'remove'})).status, 400);
+      ok(await OFF('POST', '/api/staff/citizens/U00002/verify', {action: 'remove', reason: 'Not a resident of this ward'}));
       const b = ok(await B('GET', '/api/me/bootstrap'));
-      assert.equal(b.user.verify.reason, 'Photo is blurred'); assert.ok(b.notifs.find(n => n.tk === 'nt_ver_no_t'));
+      assert.equal(b.user.verified, false); assert.equal(b.user.verify.status, 'rejected');
       assert.equal(ok(await B('GET', '/api/me/track')).vehicle, null);
-      assert.equal(ok(await B('POST', '/api/me/verify', {idType: 'dl', photo: PNG})).verify.status, 'pending');
+      ok(await B('POST', '/api/me/verify', {method: 'gps', lat: BLOCK_B[0], lng: BLOCK_B[1], acc: 30}));
+      assert.equal(ok(await B('GET', '/api/me/bootstrap')).user.verified, true);
     });
 
     await step('verified citizen sees their area truck: not started until the driver starts', async () => {
@@ -200,7 +252,7 @@ async function step(name, fn){ await fn(); passed++; console.log('  ok  ' + name
       assert.equal(t.state, 'running'); assert.equal(t.vehicle.pos.source, 'gps');
       assert.ok(t.eta.min > 5 && t.eta.min < 20, 'about 10 minutes away: ' + t.eta.min);
       assert.equal(await hasNotif(A, 'nt_5_t'), undefined, 'no 5-minute alert yet');
-      assert.equal(ok(await B('GET', '/api/me/track')).vehicle, null, 'unverified citizens still see no truck');
+      assert.equal(ok(await C('GET', '/api/me/track')).vehicle, null, 'citizens whose home is not confirmed still see no truck');
     });
 
     await step('the truck comes near: the 5-minute alert arrives once', async () => {
@@ -305,7 +357,7 @@ async function step(name, fn){ await fn(); passed++; console.log('  ok  ' + name
     });
 
     await step('three homes on a street report a missed auto: one alert to the team', async () => {
-      ok(await C('PATCH', '/api/me', {street: '2nd Cross'}));
+      ok(await B('PATCH', '/api/me', {street: '2nd Cross'})); ok(await C('PATCH', '/api/me', {street: '2nd Cross'}));
       ok(await A('POST', '/api/missed'));
       ok(await A('POST', '/api/missed'));
       ok(await B('POST', '/api/missed'));

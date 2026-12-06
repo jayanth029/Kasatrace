@@ -475,7 +475,6 @@ button.km-mk:focus-visible>*{outline:3px solid var(--blue);outline-offset:3px;bo
 .ro-field{margin:0;border:2px dashed var(--line);border-radius:14px;padding:10px 14px;font-weight:600}
 .ro-field small{display:block;color:var(--muted);font-weight:500;font-size:.8rem}
 .chip.ro{cursor:default}
-.preview.id img{max-height:320px;object-fit:contain;background:#111}
 .done-ic.wait{background:var(--amber-pin);color:#2B1B00}
 .ti.sm{width:40px;height:40px;margin:0;flex:none}
 .ti.sm .ic{width:22px;height:22px}

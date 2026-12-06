@@ -23,26 +23,42 @@ BEGIN
   -- street grouping ignores spaces and case
   IF (SELECT count(DISTINCT street_key) FROM users) <> 1 THEN RAISE EXCEPTION 'street_key should group "3rd Cross" and "  3rd   CROSS "'; END IF;
 
-  -- home verification: the proof is kept on file; one pending proof per citizen; a rejection always has a reason;
-  -- a verified home always has its pin and route
-  INSERT INTO photos (user_id, purpose, storage_key, mime, bytes) VALUES ('U00001', 'id', 'id/U00001/1.jpg', 'image/jpeg', 120000) RETURNING id INTO ph;
-  INSERT INTO verifications (user_id, id_type, photo_id, proposed_lat, proposed_lng, street) VALUES ('U00001', 'voter', ph, 12.9233, 77.5207, '3rd Cross') RETURNING id INTO vid;
-  SELECT verify_status INTO vs FROM users WHERE id = 'U00001'; IF vs <> 'pending' THEN RAISE EXCEPTION 'sending a proof should make the citizen pending'; END IF;
+  -- home confirmation by location, no ID: only an accurate phone location near a route confirms itself; one waiting pin
+  -- per citizen; a pin not accepted always has a reason; a confirmed home always has its pin and route; no ID photo can be stored
   ok := false;
-  BEGIN INSERT INTO verifications (user_id, id_type, photo_id) VALUES ('U00001', 'bill', ph); EXCEPTION WHEN unique_violation THEN ok := true; END;
-  IF NOT ok THEN RAISE EXCEPTION 'two pending proofs for one citizen'; END IF;
+  BEGIN INSERT INTO photos (user_id, purpose, storage_key, mime, bytes) VALUES ('U00001', 'id', 'id/U00001/1.jpg', 'image/jpeg', 120000); EXCEPTION WHEN check_violation THEN ok := true; END;
+  IF NOT ok THEN RAISE EXCEPTION 'an ID photo was stored'; END IF;
+  INSERT INTO verifications (user_id, method, proposed_lat, proposed_lng, near_route_id, near_route_m, street) VALUES ('U00001', 'map', 12.9233, 77.5207, 'rt1', 55, '3rd Cross') RETURNING id INTO vid;
+  SELECT verify_status INTO vs FROM users WHERE id = 'U00001'; IF vs <> 'pending' THEN RAISE EXCEPTION 'a hand-placed pin should make the citizen pending'; END IF;
+  ok := false;
+  BEGIN INSERT INTO verifications (user_id, method, proposed_lat, proposed_lng) VALUES ('U00001', 'map', 12.9234, 77.5208); EXCEPTION WHEN unique_violation THEN ok := true; END;
+  IF NOT ok THEN RAISE EXCEPTION 'two waiting pins for one citizen'; END IF;
+  ok := false;
+  BEGIN INSERT INTO verifications (user_id, method, accuracy_m, proposed_lat, proposed_lng, near_route_id, near_route_m, status, auto, reviewed_at)
+    VALUES ('U00002', 'gps', 250, 12.9255, 77.523, 'rt1', 30, 'verified', true, now()); EXCEPTION WHEN check_violation THEN ok := true; END;
+  IF NOT ok THEN RAISE EXCEPTION 'an inaccurate phone location confirmed itself'; END IF;
+  ok := false;
+  BEGIN INSERT INTO verifications (user_id, method, proposed_lat, proposed_lng, near_route_id, near_route_m, status, auto, reviewed_at)
+    VALUES ('U00002', 'map', 12.9255, 77.523, 'rt1', 30, 'verified', true, now()); EXCEPTION WHEN check_violation THEN ok := true; END;
+  IF NOT ok THEN RAISE EXCEPTION 'a hand-placed pin confirmed itself'; END IF;
+  ok := false;
+  BEGIN INSERT INTO verifications (user_id, method, proposed_lat, proposed_lng, status, reviewed_at) VALUES ('U00002', 'map', 12.9255, 77.523, 'verified', now()); EXCEPTION WHEN check_violation THEN ok := true; END;
+  IF NOT ok THEN RAISE EXCEPTION 'a pin was confirmed by nobody'; END IF;
   ok := false;
   BEGIN UPDATE verifications SET status = 'rejected', reviewed_at = now(), reviewed_by = 'asha' WHERE id = vid; EXCEPTION WHEN check_violation THEN ok := true; END;
-  IF NOT ok THEN RAISE EXCEPTION 'a rejection without a reason was accepted'; END IF;
+  IF NOT ok THEN RAISE EXCEPTION 'a pin was not accepted without a reason'; END IF;
   ok := false;
   BEGIN UPDATE users SET verify_status = 'verified', verified_at = now() WHERE id = 'U00001'; EXCEPTION WHEN check_violation THEN ok := true; END;
-  IF NOT ok THEN RAISE EXCEPTION 'a home was verified without its pin and route'; END IF;
+  IF NOT ok THEN RAISE EXCEPTION 'a home was confirmed without its pin and route'; END IF;
   UPDATE verifications SET status = 'verified', reviewed_at = now(), reviewed_by = 'asha' WHERE id = vid;
   UPDATE users SET verify_status = 'verified', verified_at = now(), home_lat = 12.9233, home_lng = 77.5207, route_id = 'rt1', street = '3rd Cross' WHERE id = 'U00001';
-  INSERT INTO photos (user_id, purpose, storage_key, mime, bytes) VALUES ('U00002', 'id', 'id/U00002/1.jpg', 'image/jpeg', 90000) RETURNING id INTO ph;
-  INSERT INTO verifications (user_id, id_type, photo_id) VALUES ('U00002', 'bill', ph) RETURNING id INTO vid;
-  UPDATE verifications SET status = 'rejected', reviewed_at = now(), reviewed_by = 'admin', reason = 'Photo is blurred' WHERE id = vid;
-  SELECT verify_status INTO vs FROM users WHERE id = 'U00002'; IF vs <> 'rejected' THEN RAISE EXCEPTION 'a rejection should reach the citizen'; END IF;
+  INSERT INTO verifications (user_id, method, proposed_lat, proposed_lng) VALUES ('U00002', 'map', 12.9195, 77.524) RETURNING id INTO vid;
+  UPDATE verifications SET status = 'rejected', reviewed_at = now(), reviewed_by = 'admin', reason = 'That is the depot, not a home' WHERE id = vid;
+  SELECT verify_status INTO vs FROM users WHERE id = 'U00002'; IF vs <> 'rejected' THEN RAISE EXCEPTION 'a pin not accepted should reach the citizen'; END IF;
+  -- an accurate phone location close to a route confirms itself
+  INSERT INTO verifications (user_id, method, accuracy_m, proposed_lat, proposed_lng, near_route_id, near_route_m, status, auto, reviewed_at)
+    VALUES ('U00002', 'gps', 20, 12.9255, 77.523, 'rt1', 30, 'verified', true, now());
+  INSERT INTO photos (user_id, purpose, storage_key, mime, bytes) VALUES ('U00002', 'proof', 'proof/U00002/1.jpg', 'image/jpeg', 90000);
 
   -- fleet rules: a vehicle covers one route; a broken vehicle records when; one run per route per day; staff vehicle only for drivers
   ok := false;
@@ -148,7 +164,7 @@ DO $$ BEGIN
   IF (SELECT count(*) FROM complaints) <> 1 THEN RAISE EXCEPTION 'citizen U00002 should see only their own complaint, saw %', (SELECT count(*) FROM complaints); END IF;
   IF (SELECT count(*) FROM users) <> 1 THEN RAISE EXCEPTION 'citizen should see only their own profile'; END IF;
   IF (SELECT count(*) FROM notifications) <> 0 THEN RAISE EXCEPTION 'citizen saw someone else''s notifications'; END IF;
-  IF (SELECT count(*) FROM verifications) <> 1 THEN RAISE EXCEPTION 'citizen should see only their own verification'; END IF;
+  IF (SELECT count(*) FROM verifications) <> 2 THEN RAISE EXCEPTION 'citizen should see only their own home pins'; END IF;
   IF (SELECT count(*) FROM photos) <> 1 THEN RAISE EXCEPTION 'citizen should see only their own photos'; END IF;
   IF (SELECT count(*) FROM public_map_reports) < 1 THEN RAISE EXCEPTION 'the public map should still show everyone''s anonymous reports'; END IF;
 END $$;
@@ -160,20 +176,18 @@ END $$;
 SELECT set_config('app.user_id', '', false);
 SELECT set_config('app.staff_id', 'ravi', false);    -- a driver
 DO $$ BEGIN
-  IF (SELECT count(*) FROM verifications) <> 0 THEN RAISE EXCEPTION 'a driver could read ID proofs'; END IF;
-  IF (SELECT count(*) FROM photos WHERE purpose = 'id') <> 0 THEN RAISE EXCEPTION 'a driver could open ID photos'; END IF;
+  IF (SELECT count(*) FROM verifications) <> 0 THEN RAISE EXCEPTION 'a driver could read citizens'' home pins'; END IF;
   IF (SELECT count(*) FROM evidence) <> 0 THEN RAISE EXCEPTION 'a driver could read complaint evidence'; END IF;
   IF (SELECT count(*) FROM pickups) <> 1 THEN RAISE EXCEPTION 'a driver should see pickups'; END IF;
 END $$;
 SELECT set_config('app.staff_id', 'manju', false);   -- a marshal
 DO $$ BEGIN
-  IF (SELECT count(*) FROM verifications) <> 0 THEN RAISE EXCEPTION 'a marshal could read ID proofs'; END IF;
+  IF (SELECT count(*) FROM verifications) <> 0 THEN RAISE EXCEPTION 'a marshal could read citizens'' home pins'; END IF;
   IF (SELECT count(*) FROM evidence) <> 1 THEN RAISE EXCEPTION 'a marshal should see evidence for their work'; END IF;
 END $$;
 SELECT set_config('app.staff_id', 'asha', false);    -- a call-centre agent
 DO $$ BEGIN
-  IF (SELECT count(*) FROM verifications) <> 2 THEN RAISE EXCEPTION 'an agent should see the ID proofs to verify'; END IF;
-  IF (SELECT count(*) FROM photos WHERE purpose = 'id') <> 2 THEN RAISE EXCEPTION 'an agent should open ID photos'; END IF;
+  IF (SELECT count(*) FROM verifications) <> 3 THEN RAISE EXCEPTION 'an agent should see the home pins to check them'; END IF;
 END $$;
 SELECT set_config('app.staff_id', 'admin', false);
 DO $$ BEGIN
@@ -187,7 +201,7 @@ UPDATE kasatrace.staff SET active = false WHERE id = 'asha';
 SET ROLE kasatrace_api;
 SELECT set_config('app.staff_id', 'asha', false);
 DO $$ BEGIN
-  IF (SELECT count(*) FROM verifications) <> 0 THEN RAISE EXCEPTION 'a removed staff member could still read ID proofs'; END IF;
+  IF (SELECT count(*) FROM verifications) <> 0 THEN RAISE EXCEPTION 'a removed staff member could still read home pins'; END IF;
   RAISE NOTICE 'removed staff: no access';
 END $$;
 RESET ROLE;

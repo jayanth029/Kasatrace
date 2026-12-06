@@ -44,7 +44,7 @@ Citizens log in with a mobile number and a code (1234 until an SMS provider is c
 | | Officer | Agent | Marshal | Driver |
 |---|---|---|---|---|
 | Live fleet map | yes | view | view | own vehicle |
-| Verify citizens, open ID proofs | yes | yes | no | no |
+| Check home pins (confirm, not accepted, take back) | yes | yes | no | no |
 | Complaints | assign, move steps | view, file for callers | move steps (photo to mark cleaned) | no |
 | Complaint evidence | yes | yes | yes | no |
 | Places | add, move, delete, clean | no | clean (with photo), watch | no |
@@ -58,11 +58,11 @@ Citizens log in with a mobile number and a code (1234 until an SMS provider is c
 
 | Rule | Where |
 |---|---|
-| **Home verification.** A citizen sends an ID or address proof (voter ID, driving licence, masked Aadhaar, ration card, utility bill) as a photo, with a proposed home pin. The photo is kept on file. An officer or agent opens it, places the home pin, sets the street and route, and approves; or rejects with a reason the citizen sees. | `submitVerification`, `staffVerify` |
-| **Only verified homes track a truck, and only their own area's.** Tracking returns the citizen's route, the vehicle on it now, its position and an ETA. | `myTracking` |
+| **Home confirmation by location, no ID.** The citizen shares the phone's current location from home. If it is accurate to 100 m (`GPS_VERIFY_ACC_M`) and within 150 m of a route's path (`ROUTE_MATCH_M`), the home is confirmed at once and linked to the nearest route. A pin placed by hand, a weaker fix, or a location far from every route waits for an officer or agent, who moves the pin if needed, picks the route and confirms it, or says why not. A place more than 1.5 km from the ward centre is refused. Citizens can share a new location any time: by phone location it applies at once; a hand pin waits while the current home keeps its truck. The office can take back a confirmation, with a reason. | `submitVerification`, `staffVerify` |
+| **Only confirmed homes track a truck, and only their own area's.** Tracking returns the citizen's route, the vehicle on it now, its position and an ETA. | `myTracking` |
 | **Live position.** A driver's phone sends GPS every few seconds while collecting (at most one fix every 2.5 s per vehicle is kept). A fix up to 2 minutes old counts as live. Without one, the vehicle shows "last seen", or, with simulated trucks on, moves along its route. A broken-down vehicle stays where it stopped. | `driverGps`, `livePos` |
 | **ETA.** The truck and the home are both projected onto the route's path; the distance along it at an average 10 km/h gives the minutes. "Near" is within 150 m. | `etaFor` |
-| **Alerts.** When a route's run starts, its verified homes get a start alert; when the truck is 5 minutes away, a 5-minute alert by app, SMS or call, as each chose. Each alert goes once per day per home. | `tickRoutes` |
+| **Alerts.** When a route's run starts, its confirmed homes get a start alert; when the truck is 5 minutes away, a 5-minute alert by app, SMS or call, as each chose. Each alert goes once per day per home. | `tickRoutes` |
 | **Breakdown and replacement.** A driver (or the officer) marks a vehicle broken down: the route's citizens are told. The officer sends another vehicle: the route, today's run and every citizen's tracking switch to it at once, and citizens are told. | `staffVehicleStatus`, `staffReplaceVehicle` |
 | A report about a person needs a photo or video. House, vehicle or staff IDs and proof photos are **evidence**: officials only. | `fileComplaint` |
 | A report at a map place adds a sighting to it. A cleaned (red) place turns yellow again after 3 sightings in 7 days. A marshal needs a photo to mark a place cleaned. | `fileComplaint`, `staffSetSpot` |
@@ -71,16 +71,16 @@ Citizens log in with a mobile number and a code (1234 until an SMS provider is c
 | "The auto didn't come": one report per home per day. At 3 homes on one street, the collection team is alerted once, a complaint opens, and every home on the street is told. | `reportMissed` |
 | Pickup price: Rs 20 for each kg short of 7 kg; free from 7 kg. "Now" pickups get a free pickup vehicle automatically (a vehicle covering a route is the last choice). A pickup on a driver's vehicle arrives when the driver taps "arrived" or their GPS is within 60 m. The driver's weighed kg sets the final price. | `bookPickup`, `tickPickups`, `staffPickup` |
 | Recyclables: the amount is worked out on the server from the ward's rates. Booked, collected (weighed), then paid by UPI. | `bookSale`, `staffSale` |
-| Notices go to the verified homes on a route (or every route). | `staffNotice` |
+| Notices go to the confirmed homes on a route (or every route). | `staffNotice` |
 
 ## Data model
 
 | What | SQLite table (server) | PostgreSQL (production) | Claude database path |
 |---|---|---|---|
-| Citizens (with verification, home pin, route) | `users` (`verify_json`, `home_lat/lng`, `route_id`) | `users` + `verifications` (every proof kept on file) | `profiles/{uid}` |
+| Citizens (with home confirmation, home pin, route) | `users` (`verify_json`, `home_lat/lng`, `route_id`) | `users` + `verifications` (every home pin and decision) | `profiles/{uid}` |
 | Staff | `staff` (role, phone, vehicle, active) | `staff` | `staff/{id}` (page owner and editors) |
 | Login codes, sessions | `otp_requests`, `sessions` | same | Claude sign-in |
-| Photos | `photos` (`proof`, `pickup`, `id`) + files | `photos` (object storage keys) | page file storage; a visitor's photo (they may not upload files there) goes to `photos/{uid}/items/{id}` as a small JPEG |
+| Photos | `photos` (`proof`, `pickup`) + files; no ID photos | `photos` (object storage keys) | page file storage; a visitor's photo (they may not upload files there) goes to `photos/{uid}/items/{id}` as a small JPEG |
 | Complaints, timeline, evidence | `complaints`, `complaint_events`, `evidence` | same, timeline by trigger | `complaints/{id}`, `evidence/{uid}/items/{id}` |
 | Map places and sightings | `spots`, `spot_reports` | same (+ PostGIS) | `spots/{id}`, `spot_reports/{id}` |
 | "Auto didn't come" | `missed_reports`, `missed_alerts` | same | `missed/{id}`, `missed_alerts/{day_street}` |
@@ -104,10 +104,10 @@ All bodies are JSON. Citizens and staff log in with separate HttpOnly cookies. E
 |---|---|---|
 | `GET /api/health` | anyone | `{app, mode, ai}`: the website uses it to find the server |
 | `POST /api/auth/otp` `{phone}`, `POST /api/auth/verify` `{phone, otp}`, `POST /api/auth/logout` | citizen | Log in (code 1234 for now); the account is made on first login |
-| `GET /api/me/bootstrap` | citizen | Profile and verification, complaints, notifications, pickup, sales, map, route, schedule, rates |
+| `GET /api/me/bootstrap` | citizen | Profile and home confirmation, complaints, notifications, pickup, sales, map, route, schedule, rates |
 | `GET /api/me/track` | citizen | My area's truck: route, vehicle, position, ETA, state; and my pickup vehicle |
-| `PATCH /api/me`, `PATCH /api/me/prefs` | citizen | Profile (the street is fixed once verified); alert settings |
-| `POST /api/me/verify` `{idType, photo, lat, lng, address, street}` | citizen | Send an ID or address proof |
+| `PATCH /api/me`, `PATCH /api/me/prefs` | citizen | Profile (name, address, street); alert settings |
+| `POST /api/me/verify` `{method: gps\|map, lat, lng, acc, address, street}` | citizen | Confirm the home by location: an accurate phone location near a route is confirmed at once (the answer names the route); a hand pin waits for the office |
 | `POST /api/complaints`, `POST /api/missed` | citizen | Report (with GPS or a place); "the auto didn't come" |
 | `POST /api/pickups`, `/api/pickups/:id/cancel`, `/api/pickups/:id/handover` | citizen | Book, cancel, hand over |
 | `POST /api/sales`, `POST /api/callbacks`, `POST /api/notifications/read` | citizen | Recyclables, call-back request, mark notifications read |
@@ -117,7 +117,7 @@ All bodies are JSON. Citizens and staff log in with separate HttpOnly cookies. E
 | `POST /api/staff/login` `{id, pin}`, `/api/staff/logout`, `GET /api/staff/me`, `POST /api/staff/me/pin` | staff | Log in and out, change own PIN |
 | `GET /api/staff/snapshot` | staff | Everything the role's screens show |
 | `GET /api/staff/fleet` | staff | Vehicles with live positions, runs, routes (drivers: own vehicle) |
-| `GET /api/staff/citizens?q=&status=`, `GET /api/staff/citizens/:uid/id-photo`, `POST /api/staff/citizens/:uid/verify` | officer, agent | Search citizens, open an ID proof, approve or reject |
+| `GET /api/staff/citizens?q=&status=`, `POST /api/staff/citizens/:uid/verify` `{action: approve\|reject\|remove, routeId, lat, lng, street, reason}` | officer, agent | Search citizens; confirm a home pin with its route, say why not, or take back a confirmation |
 | `GET /api/staff/complaints/:id/evidence`, `POST /api/staff/complaints` | officer, agent, marshal; agent | Evidence; file for a caller |
 | `POST /api/staff/complaints/:id/step` `{step, note, photo}`, `POST /api/staff/complaints/:id/assign` | marshal, officer; officer | Move forward; assign |
 | `POST /api/staff/spots`, `PUT /api/staff/spots/:id`, `DELETE /api/staff/spots/:id`, `POST /api/staff/spots/:id` | officer; marshal | Add, move, delete places; clean or watch |
@@ -127,7 +127,7 @@ All bodies are JSON. Citizens and staff log in with separate HttpOnly cookies. E
 | `POST /api/staff/routes`, `DELETE /api/staff/routes/:id`, `POST /api/staff/routes/:id/vehicle`, `POST /api/staff/routes/:id/trail` | officer | Routes; send a replacement; path from today's GPS trail |
 | `POST /api/staff/gps` `{lat, lng, speed, heading, acc}`, `POST /api/staff/run/(start\|end)` | driver | The phone as the vehicle's tracker |
 | `POST /api/staff/staff`, `/api/staff/notices`, `/api/staff/settings`, `/api/staff/rates`, `/api/staff/reset` | officer (notices: agent too) | Accounts, notices, simulation and schedule, rates, clear test data |
-| `GET /api/staff/photos/:id` | staff | A stored photo (ID proofs: officer and agent only) |
+| `GET /api/staff/photos/:id` | staff | A stored photo (drivers: pickup photos only) |
 
 ## Running behind the Cloudflare link
 
@@ -141,14 +141,14 @@ All bodies are JSON. Citizens and staff log in with separate HttpOnly cookies. E
 - Session cookies are random 32-byte tokens; only their SHA-256 is stored. Staff PINs are hashed with scrypt. OTP attempts are limited. A staff member whose account is switched off is logged out at their next request.
 - Content Security Policy, `nosniff`, same-origin referrer and frame protection on every response. The server only serves the website's own files: never `server/`, `.env` or the database.
 - Every input is checked and trimmed on the server. Amounts, prices and ETAs are always computed on the server.
-- ID and address proofs are seen only by ward officers and call-centre agents: in the API, and in PostgreSQL row-level security. Evidence is visible only to officers, agents and marshals.
+- No ID is asked for or stored: homes are confirmed by location. The home pins citizens send are seen only by ward officers and call-centre agents: in the API, and in PostgreSQL row-level security. Evidence is visible only to officers, agents and marshals. ID photos from the earlier ID-proof version are deleted when the server starts or an officer opens the staff version.
 - The public map never carries a citizen's name, phone, user ID, details or photo, and never shows reports about a person or a staff member. That is "trace the cause, not the culprit" in code.
-- On the Claude-hosted page, the database rules keep staff accounts to the page owner and editors, citizens' profiles and inboxes private to them, and evidence write-only for citizens. Photos a citizen sends there (ID proofs included) can be opened only by that citizen and the page owner and editors. The page owner works in the staff version with their Claude sign-in, in any role.
+- On the Claude-hosted page, the database rules keep staff accounts to the page owner and editors, citizens' profiles and inboxes private to them, and evidence write-only for citizens. Photos a citizen sends there can be opened only by that citizen and the page owner and editors. The page owner works in the staff version with their Claude sign-in, in any role.
 
 ## Going to production
 
 1. **Database:** PostgreSQL with PostGIS (`db/postgres/schema.sql`), on Supabase or the city's servers. The API sets `app.user_id` or `app.staff_id` per request so row-level security applies.
-2. **Photos:** object storage (S3 or Supabase Storage), with faces and number plates blurred before saving. ID proofs in a separate, access-logged bucket.
+2. **Photos:** object storage (S3 or Supabase Storage), with faces and number plates blurred before saving.
 3. **SMS, calls and OTP:** an Indian provider such as MSG91 or Exotel, for login codes and for alerts whose channel is `sms` or `call`.
 4. **Trucks:** BSWML's vehicle GPS feed into `vehicle_positions`, alongside the drivers' phones. This needs a data-sharing agreement with BSWML.
 5. **Hosting:** a named Cloudflare tunnel with the ward's own domain, or any cloud server; the same `npm start`.

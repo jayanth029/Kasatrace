@@ -72,8 +72,20 @@ function createService(store, opts){
     return {id: u.id, phone: u.phone, name: u.name, address: u.address, street: u.street, ward: u.ward,
       prefs: Object.assign({}, SEED.DEFAULT_PREFS, u.prefs || {}), createdAt: u.createdAt,
       verified: isVerified(u), routeId: isVerified(u) ? (u.routeId || null) : null, home: homeOf(u),
-      verify: {status: v.status || 'none', idType: v.idType || null, submittedAt: v.submittedAt || null, reviewedAt: v.reviewedAt || null, reason: v.reason || ''}};
+      verify: {status: v.status || 'none', method: v.method || null, by: v.by || null, submittedAt: v.submittedAt || null, reviewedAt: v.reviewedAt || null, reason: v.reason || '',
+        next: v.next ? {method: v.next.method || 'map', submittedAt: v.next.submittedAt || null} : null, nextReason: v.nextReason || ''}};
   }
+  /** The collection route whose path passes closest to a point: {route, d (metres)} */
+  function nearestRoute(routes, p){
+    let best = null;
+    for (const r of routes || []){
+      if (r.active === false || !Array.isArray(r.path) || r.path.length < 2) continue;
+      const q = SEED.project(r.path, p); if (!q) continue;
+      if (!best || q.d < best.d) best = {route: r, d: q.d};
+    }
+    return best;
+  }
+  const waitingCheck = u => !!(u && u.verify && (u.verify.status === 'pending' || (u.verify.status === 'verified' && u.verify.next)));
   async function settings(){ return Object.assign({sim: false, simSince: 0, dryDays: SEED.WARD.dryDays, slot: SEED.WARD.slot}, (await store.getMeta('settings')) || {}); }
   async function rates(){ const r = await store.getMeta('rates'); return Array.isArray(r) && r.length ? r : SEED.RATES; }
 
@@ -195,8 +207,8 @@ function createService(store, opts){
     const u = await me(ctx);
     if (p.name != null) u.name = str(p.name, 60);
     if (p.address != null) u.address = str(p.address, 300);
-    // once officials verify a citizen, the street on file is the one they assigned
-    if (p.street != null && !isVerified(u)){ u.street = str(p.street, 60); u.streetKey = norm(u.street); }
+    // the street groups "auto didn't come" reports; citizens keep it up to date themselves
+    if (p.street != null){ u.street = str(p.street, 60); u.streetKey = norm(u.street); }
     await store.saveUser(u);
     return publicUser(u);
   }
@@ -206,16 +218,32 @@ function createService(store, opts){
     await store.saveUser(u);
     return u.prefs;
   }
+  /** A citizen confirms their home by its location: no ID. The phone's current location, accurate to
+      GPS_VERIFY_ACC_M and close to a collection route, confirms the home at once and picks its route.
+      A pin placed by hand (or a fix far from every route) waits for the ward office. A citizen whose home is
+      already confirmed keeps it, and their truck, until the office has checked a new hand-placed pin. */
   async function submitVerification(ctx, input){
     const u = await me(ctx), t = now();
-    const idType = oneOf(input.idType, SEED.ID_TYPES, null);
-    if (!idType) fail('id_type', 'Choose the kind of ID or address proof.');
-    if (!input.photo) fail('id_photo', 'Add a photo of the ID or address proof.');
-    const photoId = await store.putPhoto(input.photo, {kind: 'id', uid: u.id, ref: u.id});
-    if (!photoId) fail('id_photo', 'The photo could not be saved. Try a smaller photo.');
+    input = input || {};
+    const p = ll(input.lat, input.lng);
+    if (!p) fail('home_pin', 'Share your location, or tap your home on the map.');
+    if (SEED.dist(SEED.WARD.center, p) > SEED.WARD.radiusM) fail('outside', 'This place is outside Ideal Homes Township. KasaTrace covers only this ward for now.');
+    const acc = input.acc == null || input.acc === '' ? null : num(input.acc, 0, 100000, null);
+    const gps = input.method === 'gps' && acc != null && acc <= SEED.GPS_VERIFY_ACC_M;
+    const method = gps ? 'gps' : 'map';
     if (input.address != null && str(input.address, 300)) u.address = str(input.address, 300);
     if (input.street != null && str(input.street, 60)){ u.street = str(input.street, 60); u.streetKey = norm(u.street); }
-    u.verify = {status: 'pending', idType, idPhotoId: photoId, submittedAt: t, proposed: ll(input.lat, input.lng), reviewedAt: null, reviewedBy: null, reason: ''};
+    const match = nearestRoute(await store.listRoutes(), p);
+    if (gps && match && match.d <= SEED.ROUTE_MATCH_M){
+      u.home = p; u.routeId = match.route.id;
+      u.verify = {status: 'verified', method, acc: Math.round(acc), by: 'gps', submittedAt: t, proposed: p, reviewedAt: t, reviewedBy: null, reason: ''};
+      await store.saveUser(u);
+      emit('verify', {uid: u.id}); emit('me', {uid: u.id});
+      return Object.assign(publicUser(u), {routeName: match.route.name});
+    }
+    const ask = {method, acc: acc == null ? null : Math.round(acc), proposed: p, submittedAt: t, near: match ? {routeId: match.route.id, m: Math.round(match.d)} : null};
+    if (isVerified(u)) u.verify = Object.assign({}, u.verify, {next: ask, nextReason: ''});
+    else u.verify = Object.assign({status: 'pending', by: null, reviewedAt: null, reviewedBy: null, reason: ''}, ask);
     await store.saveUser(u);
     emit('verify', {uid: u.id});
     return publicUser(u);
@@ -235,6 +263,7 @@ function createService(store, opts){
       spots: spotsView(spots, reps, t), mapReports: mapReportsView(recent),
       missed: missedView(missed, alert, u.id),
       route: r ? {id: r.id, name: r.name, streets: r.streets || [], color: r.color || '', path: r.path || [], pathXY: r.pathXY || []} : null,
+      streets: Array.from(new Set([].concat(...routes.map(x => x.streets || [])))).sort(),
       sched: {dryDays: s.dryDays, slot: s.slot}, rates: rc, ward: {center: SEED.WARD.center, zoom: SEED.WARD.zoom},
       serverNow: t
     };
@@ -564,7 +593,8 @@ function createService(store, opts){
     const realSales = sales.filter(s => !s.demo);
     const veh = F.vehicles.map(v => Object.assign({}, v, {pos: livePos(v, F.routes, F.s, F.pickups, t), route: F.routes.find(r => r.vehicleNo === v.vehicleNo) ? F.routes.find(r => r.vehicleNo === v.vehicleNo).id : null}));
     const runs = F.runs;
-    const pending = users.filter(u => u.verify && u.verify.status === 'pending').map(u => citizenView(u));
+    if (role === 'officer' || role === 'agent'){ try { if (await purgeIdProofs(users)) emit('staff', {}); } catch (e) { /* tried again next time */ } }
+    const pending = users.filter(waitingCheck).map(u => citizenView(u));
     const out = {now: t, me: staffPublic(meS || {id: ctx.staffId, name: '', role}), role, settings: F.s, routes: F.routes, vehicles: veh, runs,
       ward: {center: SEED.WARD.center, zoom: SEED.WARD.zoom}};
     const done30 = pickups.filter(p => p.status === 'done' && p.doneAt > t - 30 * DAY);
@@ -598,8 +628,9 @@ function createService(store, opts){
   }
   function citizenView(u){
     const v = u.verify || {};
-    return {id: u.id, name: u.name, phone: u.phone, address: u.address, street: u.street, verify: {status: v.status || 'none', idType: v.idType || null,
-      submittedAt: v.submittedAt || null, proposed: v.proposed || null, reviewedAt: v.reviewedAt || null, reviewedBy: v.reviewedBy || null, reason: v.reason || '', hasPhoto: !!v.idPhotoId},
+    return {id: u.id, name: u.name, phone: u.phone, address: u.address, street: u.street, verify: {status: v.status || 'none', method: v.method || null, acc: v.acc == null ? null : v.acc,
+      by: v.by || null, submittedAt: v.submittedAt || null, proposed: v.proposed || null, near: v.near || null, reviewedAt: v.reviewedAt || null, reviewedBy: v.reviewedBy || null,
+      reason: v.reason || '', next: v.next || null, nextReason: v.nextReason || ''},
       routeId: u.routeId || null, home: homeOf(u), createdAt: u.createdAt};
   }
   async function staffFleet(ctx){
@@ -616,38 +647,62 @@ function createService(store, opts){
     needStaff(ctx, ['agent']);
     const q = norm(input && input.q), status = input && input.status;
     let list = await store.listUsers({});
-    if (status) list = list.filter(u => ((u.verify && u.verify.status) || 'none') === status);
+    if (status === 'pending') list = list.filter(waitingCheck);
+    else if (status) list = list.filter(u => ((u.verify && u.verify.status) || 'none') === status);
     if (q) list = list.filter(u => (u.phone || '').includes(q.replace(/\D/g, '') || '~') || norm(u.name).includes(q) || norm(u.street).includes(q));
     return list.slice(0, 100).map(citizenView);
   }
-  async function staffIdPhoto(ctx, input){
-    needStaff(ctx, ['agent']);
-    const u = await store.getUser(str(input.uid, 40));
-    if (!u || !u.verify || !u.verify.idPhotoId) fail('not_found', 'No ID photo on file.', 404);
-    return {url: await store.photoUrl(u.verify.idPhotoId), idType: u.verify.idType};
+  /** ID proofs are no longer used. Deletes any ID photo still on file and keeps only the home pin.
+      Returns how many citizens were cleaned up. */
+  async function purgeIdProofs(users){
+    let n = 0;
+    for (const u of users || await store.listUsers({})){
+      const v = u.verify;
+      if (!v || (!v.idPhotoId && !v.idType)) continue;
+      if (v.idPhotoId && typeof store.deletePhoto === 'function' && !(await store.deletePhoto(v.idPhotoId))) continue;   // not allowed from here: someone else will
+      const w = Object.assign({}, v); delete w.idPhotoId; delete w.idType; delete w.hasPhoto;
+      if (!w.method) w.method = 'map';
+      if (w.status === 'verified' && !w.by) w.by = 'office';
+      if (w.status === 'pending' && !w.proposed) w.status = 'none';
+      u.verify = w; await store.saveUser(u); n++;
+    }
+    return n;
   }
+  /** The ward office checks a home pin: approve it (with the route), say why not, or take back a confirmed home. */
   async function staffVerify(ctx, input){
     needStaff(ctx, ['agent']);
     const u = await store.getUser(str(input.uid, 40));
     if (!u) fail('not_found', 'Citizen not found.', 404);
-    const t = now(), v = u.verify || {};
-    if (input.approve){
+    const t = now(), v = u.verify || {status: 'none'};
+    const action = oneOf(input.action, ['approve', 'reject', 'remove'], input.approve ? 'approve' : 'reject');
+    const change = !!(v.next && isVerified(u));
+    if (action === 'approve'){
       const r = (await store.listRoutes()).find(x => x.id === input.routeId);
       if (!r) fail('route', 'Choose the citizen\'s collection route.');
-      const pin = ll(input.lat, input.lng) || v.proposed || null;
+      const from = change ? v.next : v;
+      const pin = ll(input.lat, input.lng) || from.proposed || homeOf(u);
       if (!pin) fail('pin', 'Place the citizen\'s home on the map.');
-      const street = str(input.street, 60) || u.street;
-      if (!street) fail('street', 'Enter the citizen\'s street.');
-      u.street = street; u.streetKey = norm(street); u.routeId = r.id; u.home = pin;
-      u.verify = Object.assign({}, v, {status: 'verified', reviewedAt: t, reviewedBy: ctx.staffId, reason: ''});
+      const street = str(input.street, 60);
+      if (street){ u.street = street; u.streetKey = norm(street); }
+      u.routeId = r.id; u.home = pin;
+      u.verify = {status: 'verified', method: from.method || 'map', acc: from.acc == null ? null : from.acc, by: 'office', submittedAt: from.submittedAt || null,
+        proposed: from.proposed || pin, reviewedAt: t, reviewedBy: ctx.staffId, reason: ''};
       await store.saveUser(u);
-      await notify(u.id, {tk: 'nt_ver_ok_t', bk: 'nt_ver_ok_b', v: {street, route: r.name}, icon: 'check'});
+      await notify(u.id, {tk: 'nt_ver_ok_t', bk: 'nt_ver_ok_b', v: {route: r.name, street: u.street || ''}, icon: 'check'});
     } else {
       const reason = str(input.reason, 200);
       if (!reason) fail('reason', 'Say why, so the citizen can fix it.');
-      u.verify = Object.assign({}, v, {status: 'rejected', reviewedAt: t, reviewedBy: ctx.staffId, reason});
-      await store.saveUser(u);
-      await notify(u.id, {tk: 'nt_ver_no_t', bk: 'nt_ver_no_b', v: {reason}, icon: 'alert'});
+      if (action === 'reject' && change){
+        u.verify = Object.assign({}, v, {nextReason: reason}); delete u.verify.next;
+        await store.saveUser(u);
+        await notify(u.id, {tk: 'nt_ver_chg_no_t', bk: 'nt_ver_chg_no_b', v: {reason}, icon: 'alert'});
+      } else {
+        if (action === 'reject' && v.status !== 'pending') fail('state', 'No home pin is waiting for this citizen.');
+        if (action === 'remove' && !isVerified(u)) fail('state', 'This citizen\'s home is not confirmed.');
+        u.verify = Object.assign({}, v, {status: 'rejected', reviewedAt: t, reviewedBy: ctx.staffId, reason}); delete u.verify.next; delete u.verify.nextReason;
+        await store.saveUser(u);
+        await notify(u.id, {tk: 'nt_ver_no_t', bk: 'nt_ver_no_b', v: {reason}, icon: 'alert'});
+      }
     }
     emit('me', {uid: u.id}); emit('staff', {});
     return citizenView(u);
@@ -1050,7 +1105,7 @@ function createService(store, opts){
     signIn, saveProfile, savePrefs, submitVerification, bootstrap, myTracking, publicMap, fileComplaint, reportMissed, addNotif, markNotifsRead,
     bookPickup, cancelPickup, handoverPickup, bookSale, requestCallback,
     // staff
-    staffSignIn, staffMe, staffChangePin, staffSnapshot, staffFleet, staffCitizens, staffIdPhoto, staffVerify,
+    staffSignIn, staffMe, staffChangePin, staffSnapshot, staffFleet, staffCitizens, staffVerify, purgeIdProofs,
     staffEvidence, staffSetStep, staffAssign, staffFileForCaller, staffSetSpot, staffSaveSpot, staffDeleteSpot,
     staffPickup, staffSale, staffCallback, staffSaveVehicle, staffDeleteVehicle, staffVehicleStatus, staffReplaceVehicle,
     staffSaveRoute, staffDeleteRoute, staffTrailToPath, driverGps, driverRun, staffSaveStaff, staffNotice, staffSettings, staffRates, staffResetData,

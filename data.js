@@ -106,12 +106,12 @@ function LocalStore(){
       const url = await toDataURL(data); if (!url || !/^data:image\//.test(url) || url.length > 900000) return null;
       const id = 'ph_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
       const P = photos(); P[id] = {url, kind: (meta && meta.kind) || 'proof'};
-      // ID proofs stay on file; other photos: the newest 12
-      const others = Object.keys(P).filter(k => (P[k].kind || 'proof') !== 'id');
-      while (others.length > 12) delete P[others.shift()];
+      const keys = Object.keys(P);   // this browser keeps the newest 12 photos
+      while (keys.length > 12) delete P[keys.shift()];
       try { localStorage.setItem(PKEY, JSON.stringify(P)); return id; } catch (e) { return null; }
     },
     async photoUrl(id){ const p = photos()[id]; return p ? (p.url || p) : null; },
+    async deletePhoto(id){ const P = photos(); if (P[id]){ delete P[id]; try { localStorage.setItem(PKEY, JSON.stringify(P)); } catch (e) { return false; } } return true; },
     getSpot: R((d, id) => d.spots[id] || null),
     listSpots: R(d => vals(d.spots)),
     saveSpot: W((d, s) => { d.spots[s.id] = clone(s); return s; }),
@@ -159,7 +159,7 @@ function LocalStore(){
       d.reports = {}; d.missed = {}; d.alerts = {}; d.runs = {};
       if (scope === 'all'){
         d.complaints = {}; d.evidence = {}; d.pickups = {}; d.sales = {}; d.callbacks = {}; d.notifs = {}; d.notices = {}; d.trail = {};
-        try { const P = photos(); Object.keys(P).forEach(k => { if ((P[k].kind || 'proof') !== 'id') delete P[k]; }); localStorage.setItem(PKEY, JSON.stringify(P)); } catch (e) {}
+        try { localStorage.setItem(PKEY, '{}'); } catch (e) {}
       }
     })
   };
@@ -241,6 +241,16 @@ function ClaudeStore(db, assets){
       if (!d || typeof d.data !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/.test(d.data)) return null;
       const blob = await toBlob(d.data);
       return blob ? URL.createObjectURL(blob) : null;
+    },
+    /** true once the photo is gone; false when this person may not delete it */
+    async deletePhoto(id){
+      const m = /^db~([^~/]+)~([^~/]+)$/.exec(String(id || ''));
+      try {
+        if (m) await Doc('photos/' + m[1] + '/items/' + m[2]).delete();
+        else if (assets) await assets.delete(id);
+        else return false;
+        return true;
+      } catch (e){ return !!(e && /not.?found/i.test(String(e.code || '') + ' ' + String(e.message || ''))); }
     },
     async getSpot(id){ return val(await Doc('spots/' + seg(id)).get()); },
     async listSpots(){ return docs(await Col('spots').get()); },
@@ -420,7 +430,6 @@ function InPage(store, mode, who){
     staffSnapshot: S('staffSnapshot'),
     staffFleet: S('staffFleet'),
     staffCitizens: (q, status) => S('staffCitizens')({q, status}),
-    staffIdPhoto: uid2 => S('staffIdPhoto')({uid: uid2}),
     staffVerify: input => S('staffVerify')(input),
     staffEvidence: id => S('staffEvidence')({id}),
     staffSetStep: (id, step, note, photo) => S('staffSetStep')({id, step, note, photo}),
@@ -519,7 +528,6 @@ function Rest(health){
     staffSnapshot: () => api('GET', '/api/staff/snapshot'),
     staffFleet: () => api('GET', '/api/staff/fleet'),
     staffCitizens: (q, status) => api('GET', '/api/staff/citizens?q=' + E(q || '') + '&status=' + E(status || '')),
-    staffIdPhoto: uid => api('GET', '/api/staff/citizens/' + E(uid) + '/id-photo'),
     staffVerify: input => api('POST', '/api/staff/citizens/' + E(input.uid) + '/verify', input),
     staffEvidence: id => api('GET', '/api/staff/complaints/' + E(id) + '/evidence'),
     staffSetStep: async (id, step, note, photo) => api('POST', '/api/staff/complaints/' + E(id) + '/step', {step, note, photo: await toDataURL(photo)}),
@@ -558,6 +566,7 @@ KTData.ready = (async () => {
   const C = window.claude;
   if (C && typeof C.use === 'function'){
     KTData.tiles = false;   // the Claude-hosted page draws its own map
+    KTData.gps = false;     // and the page's frame may not ask for the phone's location
     const [db, user, assets] = await Promise.all([useCap(C, 'db'), useCap(C, 'user'), useCap(C, 'assets')]);
     let uid = null, canEdit = false, canWrite = null;
     if (db && user){

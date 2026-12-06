@@ -17,7 +17,8 @@ const WARD = {
   dryDays: [2, 5],                 // Tuesday and Friday (0 = Sunday)
   slot: '7:30-7:50 AM',
   center: [12.9268, 77.5212],      // map centre (lat, lng)
-  zoom: 15
+  zoom: 15,
+  radiusM: 1500                    // a home farther than this from the centre is outside the ward
 };
 const DEFAULT_ADDRESS = '';
 const DEFAULT_STREET = '';
@@ -49,7 +50,6 @@ const CATS = ['dumping', 'person', 'staff', 'missed', 'other'];
 const WHO = {person: ['unknown', 'house', 'vehicle'], staff: ['collector', 'sweeper', 'official']};
 const WASTE_TYPES = ['wet', 'dry', 'garden', 'bulky'];
 const WHEN = ['now', 'eve', 'tmr'];
-const ID_TYPES = ['voter', 'dl', 'aadhaar', 'ration', 'bill'];
 const SIZE_EST = {s: {kg: 3, min: 1, max: 5}, m: {kg: 8, min: 6, max: 12}, l: {kg: 25, min: 15, max: 50}};
 const RATES = [{k: 'news', rate: 14}, {k: 'card', rate: 8}, {k: 'pet', rate: 12}, {k: 'hard', rate: 9}, {k: 'alu', rate: 90}, {k: 'books', rate: 10}];
 const FREE_KG = 7, PER_KG_SHORT = 20;
@@ -62,6 +62,9 @@ const AVG_KMH = 10;              // average truck speed with stops, for arrival 
 const GPS_FRESH_MS = 120000;     // a GPS fix older than this is "last seen"
 const SIM_LAP_MS = 240000;       // simulated trucks drive their whole route in 4 minutes
 const PICKUP_DISPATCH_MS = 2500, PICKUP_TRAVEL_MS = 60000;
+// Home confirmation by location (no ID): the phone's current location, this accurate or better, confirms a home at once
+const GPS_VERIFY_ACC_M = 100;
+const ROUTE_MATCH_M = 150;       // a home this close to a route's path is on that route
 
 /* ---------- map maths ---------- */
 const R_EARTH = 6371000;
@@ -199,8 +202,8 @@ function spotDoc(s, now){
 }
 
 return {DAY, HOUR, MIN, WARD, DEFAULT_ADDRESS, DEFAULT_STREET, DEFAULT_PREFS, STAFF, ROLES, VEHICLES, ROUTES, DEPOT,
-  CATS, WHO, WASTE_TYPES, WHEN, ID_TYPES, SIZE_EST, RATES, FREE_KG, priceFor, MISSED_ALERT_AT, RED_TO_YELLOW_AT, stepKeys, CAT_EN,
-  AVG_KMH, GPS_FRESH_MS, SIM_LAP_MS, PICKUP_DISPATCH_MS, PICKUP_TRAVEL_MS,
+  CATS, WHO, WASTE_TYPES, WHEN, SIZE_EST, RATES, FREE_KG, priceFor, MISSED_ALERT_AT, RED_TO_YELLOW_AT, stepKeys, CAT_EN,
+  AVG_KMH, GPS_FRESH_MS, SIM_LAP_MS, PICKUP_DISPATCH_MS, PICKUP_TRAVEL_MS, GPS_VERIFY_ACC_M, ROUTE_MATCH_M,
   dist, pathLen, pointAt, project, heading, GEO, toXY, toLL, poly, STREETS,
   SPOTS, hash, dayKey, startOfDay, complaintId, norm, matchSpot, mapPos, spotDoc};
 });
