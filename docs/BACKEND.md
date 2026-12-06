@@ -1,130 +1,155 @@
 # KasaTrace backend
 
-How the data, the business rules and the servers fit together. For running the app, see the [README](../README.md).
+How the data, the business rules, the roles and the live tracking fit together. For running the website, see the [README](../README.md).
 
 ## The big picture
 
 ```mermaid
 flowchart LR
-  subgraph Phone["Citizen app (index.html)"]
-    A[app.js<br/>screens, en/hi/kn]
+  subgraph Site["One website (index.html)"]
+    A[app.js<br/>citizen version, en/hi/kn]
+    S[staff.js<br/>staff version, 4 roles]
+    M[map.js<br/>OpenStreetMap or drawn map]
   end
-  subgraph Desk["Staff panel (index.html#staff)"]
-    S[staff.js]
-  end
+  P[Drivers' phones<br/>staff version, GPS] -->|position every few seconds| API
   A --> D[data.js<br/>picks a backend]
   S --> D
-  D -->|Claude-hosted page| SVC1[shared/service.js<br/>business rules]
+  D -->|REST + live updates| API[server/index.js<br/>Node.js HTTP API on the laptop]
+  D -->|Claude-hosted page| SVC1[shared/service.js]
   D -->|plain browser| SVC2[shared/service.js]
-  D -->|REST + live updates| API[server/index.js<br/>Node.js HTTP API]
-  API --> SVC3[shared/service.js]
+  API --> SVC3[shared/service.js<br/>business rules]
+  SVC3 --> SQL[(SQLite<br/>server/data/kasatrace.db<br/>+ uploaded photos)]
   SVC1 --> CDB[(Claude database<br/>+ photo storage)]
   SVC2 --> LS[(localStorage)]
-  SVC3 --> SQL[(SQLite<br/>server/data/kasatrace.db)]
   API --> AI[Claude API<br/>photo check, weight, cause, chat]
-  A -. Claude-hosted .-> CAI[Claude in the page<br/>AI, read-aloud, voice]
+  CF[Cloudflare link<br/>https://….trycloudflare.com] --> API
 ```
 
 One set of business rules, `shared/service.js`, runs in all three places. It reads and writes only through a small **store** interface, and each place supplies its own store:
 
 | Where it runs | Store | Used for |
 |---|---|---|
-| Node.js server | `server/store-sqlite.js`: SQLite tables (`server/schema.sql`) | Laptop or cloud server; the "real backend" |
-| Claude-hosted page | `ClaudeStore` in `data.js`: Claude's database, photos in the page's file storage | The demo link: shared, live, AI included |
+| Node.js server | `server/store-sqlite.js`: SQLite tables (`server/schema.sql`), photos in `server/data/uploads/` | The laptop server with its public link: the real website |
+| Claude-hosted page | `ClaudeStore` in `data.js`: Claude's database, photos in the page's file storage | The Claude link: shared, live, AI included |
 | Any browser | `LocalStore` in `data.js`: localStorage | GitHub Pages, or opening the file directly |
 
-For the city's own servers, `db/postgres/schema.sql` is the production PostgreSQL + PostGIS version of the same data model. Its checks are in `db/postgres/test.sql`.
+On the server, the service keeps the clock: every 1.5 seconds it dispatches "now" pickups, marks arrivals, and sends start and 5-minute alerts. In the other two modes the open pages do it.
+
+For the city's own servers, `db/postgres/schema.sql` is the production PostgreSQL + PostGIS version of the same data model, with row-level security. Its checks are in `db/postgres/test.sql`.
+
+## Roles
+
+Citizens log in with a mobile number and a code (1234 until an SMS provider is connected). Staff log in with a staff ID and a PIN; the first account is the ward officer `admin`, who adds everyone else. Each staff call checks the role on the server (`needStaff` in `shared/service.js`); a ward officer can do everything.
+
+| | Officer | Agent | Marshal | Driver |
+|---|---|---|---|---|
+| Live fleet map | yes | view | view | own vehicle |
+| Verify citizens, open ID proofs | yes | yes | no | no |
+| Complaints | assign, move steps | view, file for callers | move steps (photo to mark cleaned) | no |
+| Complaint evidence | yes | yes | yes | no |
+| Places | add, move, delete, clean | no | clean (with photo), watch | no |
+| Pickups | all | send a vehicle, cancel | no | own vehicle: arrived, weigh |
+| Vehicles, routes, schedule, rates, staff accounts, simulation | yes | no | no | no |
+| Vehicle status | any | no | no | own vehicle: report broken down |
+| Notices to a route | yes | yes | no | no |
+| Share GPS, start and end a run | no | no | no | yes |
 
 ## Business rules (shared/service.js)
 
 | Rule | Where |
 |---|---|
-| Login: 10-digit mobile number + OTP. Demo OTP is `1234`, and no SMS is sent. New citizens get the sample history so the app looks lived-in (`KT_DEMO=off` turns that off). | `signIn` |
+| **Home verification.** A citizen sends an ID or address proof (voter ID, driving licence, masked Aadhaar, ration card, utility bill) as a photo, with a proposed home pin. The photo is kept on file. An officer or agent opens it, places the home pin, sets the street and route, and approves; or rejects with a reason the citizen sees. | `submitVerification`, `staffVerify` |
+| **Only verified homes track a truck, and only their own area's.** Tracking returns the citizen's route, the vehicle on it now, its position and an ETA. | `myTracking` |
+| **Live position.** A driver's phone sends GPS every few seconds while collecting (at most one fix every 2.5 s per vehicle is kept). A fix up to 2 minutes old counts as live. Without one, the vehicle shows "last seen", or, with simulated trucks on, moves along its route. A broken-down vehicle stays where it stopped. | `driverGps`, `livePos` |
+| **ETA.** The truck and the home are both projected onto the route's path; the distance along it at an average 10 km/h gives the minutes. "Near" is within 150 m. | `etaFor` |
+| **Alerts.** When a route's run starts, its verified homes get a start alert; when the truck is 5 minutes away, a 5-minute alert by app, SMS or call, as each chose. Each alert goes once per day per home. | `tickRoutes` |
+| **Breakdown and replacement.** A driver (or the officer) marks a vehicle broken down: the route's citizens are told. The officer sends another vehicle: the route, today's run and every citizen's tracking switch to it at once, and citizens are told. | `staffVehicleStatus`, `staffReplaceVehicle` |
 | A report about a person needs a photo or video. House, vehicle or staff IDs and proof photos are **evidence**: officials only. | `fileComplaint` |
-| A report at a map spot adds a sighting to that spot. A cleaned (red) spot turns yellow again after 3 sightings in 7 days. | `addSpotReport` |
+| A report at a map place adds a sighting to it. A cleaned (red) place turns yellow again after 3 sightings in 7 days. A marshal needs a photo to mark a place cleaned. | `fileComplaint`, `staffSetSpot` |
 | The public map shows anonymous reports from the last 7 days: no name, phone, details or photo, and never reports about a person or a staff member. | `mapReportsView` |
-| Complaint steps only move forward: submitted, assigned, in progress, resolved. Each step is logged on the timeline and the citizen is notified. Resolving starts the 7-day clean check. | `staffSetStep` |
-| "The auto didn't come": one report per home per day. At 3 homes on one street, the contractor is alerted once, a complaint opens at "contractor alerted", and every home on the street is told. | `reportMissed` |
-| Pickup price: Rs 20 for each kg short of 7 kg; free from 7 kg. The estimate comes from the AI photo check or the size chosen. The driver's weighed kg sets the final price. | `bookPickup`, `staffPickup` |
-| "Now" pickups get a driver automatically after a few seconds, and arrive after the travel time (demo: 30 seconds). Staff can assign scheduled ones, mark arrival and weigh. | `tick`, `staffPickup` |
-| Morning route: when it starts, citizens get a start alert, then a 5-minute alert by app, SMS or call, as each chose. Each alert is sent once. | `startRoute`, `tickRoute` |
-| Recyclables: amount worked out on the server from the rate card (the client's amount is ignored). Booked, then collected (weighed), then paid by UPI with a notification. | `bookSale`, `staffSale` |
-| Call-back requests are sorted by AI (category, urgency, department) when AI is on, and staff mark them called. | `requestCallback`, `staffCallback` |
+| Complaint steps only move forward: submitted, assigned, in progress, resolved. Each step is logged with who did it, and the citizen is told. Resolving starts the 7-day clean check. | `staffSetStep`, `staffAssign` |
+| "The auto didn't come": one report per home per day. At 3 homes on one street, the collection team is alerted once, a complaint opens, and every home on the street is told. | `reportMissed` |
+| Pickup price: Rs 20 for each kg short of 7 kg; free from 7 kg. "Now" pickups get a free pickup vehicle automatically (a vehicle covering a route is the last choice). A pickup on a driver's vehicle arrives when the driver taps "arrived" or their GPS is within 60 m. The driver's weighed kg sets the final price. | `bookPickup`, `tickPickups`, `staffPickup` |
+| Recyclables: the amount is worked out on the server from the ward's rates. Booked, collected (weighed), then paid by UPI. | `bookSale`, `staffSale` |
+| Notices go to the verified homes on a route (or every route). | `staffNotice` |
 
 ## Data model
 
 | What | SQLite table (server) | PostgreSQL (production) | Claude database path |
 |---|---|---|---|
-| Citizens | `users` | `users` (RLS: own row) | `profiles/{uid}` |
-| Staff | `staff` | `staff` | owner and editors of the page |
+| Citizens (with verification, home pin, route) | `users` (`verify_json`, `home_lat/lng`, `route_id`) | `users` + `verifications` (every proof kept on file) | `profiles/{uid}` |
+| Staff | `staff` (role, phone, vehicle, active) | `staff` | `staff/{id}` (page owner and editors) |
 | Login codes, sessions | `otp_requests`, `sessions` | same | Claude sign-in |
-| Complaints | `complaints` | `complaints` (RLS: own rows) | `complaints/{id}` |
-| Complaint timeline | `complaint_events` | `complaint_events` (filled by trigger) | `events` list inside the complaint |
-| Evidence (officials only) | `evidence` + `photos` | `evidence` (citizen can add, not read back) + `photos` | `evidence/{uid}/items/{id}` + page file storage |
-| Map places | `spots` | `spots` (+ PostGIS `geog`) | `spots/{id}` |
-| Sightings at a place | `spot_reports` | `spot_reports` (+ red-to-yellow trigger) | `spot_reports/{id}` |
-| "Auto didn't come" | `missed_reports`, `missed_alerts` | same, with one-per-home and one-alert-per-street keys | `missed/{id}`, `missed_alerts/{day_street}` |
-| Collection route | `route_runs`, `vehicles`, `vehicle_positions` | same | `routes/{day}` |
+| Photos | `photos` (`proof`, `pickup`, `id`) + files | `photos` (object storage keys) | page file storage; a visitor's photo (they may not upload files there) goes to `photos/{uid}/items/{id}` as a small JPEG |
+| Complaints, timeline, evidence | `complaints`, `complaint_events`, `evidence` | same, timeline by trigger | `complaints/{id}`, `evidence/{uid}/items/{id}` |
+| Map places and sightings | `spots`, `spot_reports` | same (+ PostGIS) | `spots/{id}`, `spot_reports/{id}` |
+| "Auto didn't come" | `missed_reports`, `missed_alerts` | same | `missed/{id}`, `missed_alerts/{day_street}` |
+| Vehicles | `vehicles` (status, latest fix) | `vehicles` + `vehicle_latest` view | `vehicles/{no}` |
+| Routes | `routes` (streets, vehicle, colour, path) | `routes` (+ PostGIS line) | `route_defs/{id}` |
+| Runs (one per route per day) | `runs` | `runs` | `runs/{day_route}` |
+| GPS trail | `vehicle_positions` (30 days kept) | `vehicle_positions` | `positions/{no_at}` |
 | Pickups | `pickups` | `pickups` | `pickups/{id}` |
-| Recyclables | `recyclable_sales`, `recycle_rates` | same | `sales/{id}` |
+| Recyclables | `recyclable_sales` | `recyclable_sales`, `recycle_rates` | `sales/{id}` |
 | Call-backs | `callbacks` | `callbacks` | `callbacks/{id}` |
-| Notifications | `notifications` (with dedupe key) | same | `profiles/{uid}/notifs/{id}` |
-| AI usage | `ai_requests` (rate limit) | `ai_requests` | (Claude's own limits) |
+| Notifications, notices | `notifications`, `notices` | same | `profiles/{uid}/notifs/{id}`, `notices/{id}` |
+| Settings (simulation, schedule, rates) | `meta` | `wards`, `recycle_rates` | `meta/{key}` |
 
 IDs people read out on the phone stay short: `KT-1206-0453` (complaint), `PU-0012` (pickup), `SL-0003` (recyclables), `KT-CB-0001` (call-back).
 
 ## REST API (Node server)
 
-All bodies are JSON. Citizens and staff log in with separate HttpOnly cookies.
+All bodies are JSON. Citizens and staff log in with separate HttpOnly cookies. Errors come back as `{error: {code, message}}` with a matching HTTP status.
 
 | Method and path | Who | What |
 |---|---|---|
-| `GET /api/health` | anyone | `{app, ai, demo}`: the app uses it to find the server |
-| `POST /api/auth/otp` `{phone}` | anyone | Start login (demo code 1234, no SMS) |
-| `POST /api/auth/verify` `{phone, otp}` | anyone | Log in; creates the account on first login |
-| `POST /api/auth/logout` | citizen | |
-| `GET /api/me/bootstrap` | citizen | Everything the app shows: profile, complaints, notifications, pickup, sales, map, route, missed status |
-| `PATCH /api/me`, `PATCH /api/me/prefs` | citizen | Profile; alert settings (`two`, `start`, `five`, `via`) |
-| `POST /api/complaints` | citizen | File a report (photo as a data URL) |
-| `POST /api/missed` `{add}` | citizen | "The auto didn't come" |
-| `POST /api/route/start` | citizen (demo) or staff | Start today's route |
-| `POST /api/notifications`, `POST /api/notifications/read` | citizen | Test alert; mark all read |
+| `GET /api/health` | anyone | `{app, mode, ai}`: the website uses it to find the server |
+| `POST /api/auth/otp` `{phone}`, `POST /api/auth/verify` `{phone, otp}`, `POST /api/auth/logout` | citizen | Log in (code 1234 for now); the account is made on first login |
+| `GET /api/me/bootstrap` | citizen | Profile and verification, complaints, notifications, pickup, sales, map, route, schedule, rates |
+| `GET /api/me/track` | citizen | My area's truck: route, vehicle, position, ETA, state; and my pickup vehicle |
+| `PATCH /api/me`, `PATCH /api/me/prefs` | citizen | Profile (the street is fixed once verified); alert settings |
+| `POST /api/me/verify` `{idType, photo, lat, lng, address, street}` | citizen | Send an ID or address proof |
+| `POST /api/complaints`, `POST /api/missed` | citizen | Report (with GPS or a place); "the auto didn't come" |
 | `POST /api/pickups`, `/api/pickups/:id/cancel`, `/api/pickups/:id/handover` | citizen | Book, cancel, hand over |
-| `POST /api/sales` | citizen | Book a recyclables pickup |
-| `POST /api/callbacks` | citizen | Ask for a call back |
-| `POST /api/me/reset-demo` | citizen | Put back the sample history |
+| `POST /api/sales`, `POST /api/callbacks`, `POST /api/notifications/read` | citizen | Recyclables, call-back request, mark notifications read |
 | `GET /api/map` | anyone | Public map: places, 7-day counts, anonymous reports |
 | `POST /api/ai/:kind` (`photo`, `weigh`, `spot`, `callback`, `chat`) | citizen or staff | AI, only with `ANTHROPIC_API_KEY`; limited per person per hour |
-| `GET /api/stream` | citizen or staff | Live updates (Server-Sent Events) |
-| `POST /api/staff/login` `{id, pin}`, `/api/staff/logout`, `GET /api/staff/me` | staff | |
-| `GET /api/staff/snapshot` | staff | Overview numbers and every list |
-| `GET /api/staff/complaints/:id/evidence`, `GET /api/staff/photos/:id` | staff | Officials-only evidence and photos |
-| `POST /api/staff/complaints/:id/step` `{step, note}` | staff | Move a complaint forward |
-| `POST /api/staff/spots/:id` `{k, cleaned}` | staff | Green, red (cleaned) or yellow |
-| `POST /api/staff/pickups/:id/(assign\|arrive\|weigh\|cancel)` | staff | Dispatch and weighing |
-| `POST /api/staff/sales/:id/(collect\|pay)` | staff | Recyclables |
-| `POST /api/staff/callbacks/:id/close` | staff | Mark called |
-| `POST /api/staff/route/start`, `POST /api/staff/reset-demo` `{scope}` | staff | Route; reload demo data (`map`) or erase activity (`all`) |
+| `GET /api/stream`, `GET /api/changes?since=` | citizen or staff | Live updates: Server-Sent Events, or a change feed to poll where a link buffers the stream |
+| `POST /api/staff/login` `{id, pin}`, `/api/staff/logout`, `GET /api/staff/me`, `POST /api/staff/me/pin` | staff | Log in and out, change own PIN |
+| `GET /api/staff/snapshot` | staff | Everything the role's screens show |
+| `GET /api/staff/fleet` | staff | Vehicles with live positions, runs, routes (drivers: own vehicle) |
+| `GET /api/staff/citizens?q=&status=`, `GET /api/staff/citizens/:uid/id-photo`, `POST /api/staff/citizens/:uid/verify` | officer, agent | Search citizens, open an ID proof, approve or reject |
+| `GET /api/staff/complaints/:id/evidence`, `POST /api/staff/complaints` | officer, agent, marshal; agent | Evidence; file for a caller |
+| `POST /api/staff/complaints/:id/step` `{step, note, photo}`, `POST /api/staff/complaints/:id/assign` | marshal, officer; officer | Move forward; assign |
+| `POST /api/staff/spots`, `PUT /api/staff/spots/:id`, `DELETE /api/staff/spots/:id`, `POST /api/staff/spots/:id` | officer; marshal | Add, move, delete places; clean or watch |
+| `POST /api/staff/pickups/:id/(assign\|arrive\|weigh\|cancel)` | officer, agent, driver (own) | Dispatch and weighing |
+| `POST /api/staff/sales/:id/(collect\|pay)`, `POST /api/staff/callbacks/:id/close` | driver, officer; agent | Recyclables; call-backs |
+| `POST /api/staff/vehicles`, `DELETE /api/staff/vehicles/:no`, `POST /api/staff/vehicles/:no/status` | officer; driver (own, broken only) | Fleet; breakdowns |
+| `POST /api/staff/routes`, `DELETE /api/staff/routes/:id`, `POST /api/staff/routes/:id/vehicle`, `POST /api/staff/routes/:id/trail` | officer | Routes; send a replacement; path from today's GPS trail |
+| `POST /api/staff/gps` `{lat, lng, speed, heading, acc}`, `POST /api/staff/run/(start\|end)` | driver | The phone as the vehicle's tracker |
+| `POST /api/staff/staff`, `/api/staff/notices`, `/api/staff/settings`, `/api/staff/rates`, `/api/staff/reset` | officer (notices: agent too) | Accounts, notices, simulation and schedule, rates, clear test data |
+| `GET /api/staff/photos/:id` | staff | A stored photo (ID proofs: officer and agent only) |
 
-Errors come back as `{error: {code, message}}` with a matching HTTP status.
+## Running behind the Cloudflare link
+
+- `cloudflared tunnel --url http://localhost:8080` gives a free `https://….trycloudflare.com` address with no account. The address changes each time it restarts.
+- The link holds back `text/event-stream` responses, so the website waits 4 seconds for the stream's first message and otherwise polls `GET /api/changes` every 2.5 seconds. Truck positions are fetched every 3 seconds either way.
+- Phones share their location only on HTTPS pages (or on `localhost`). The link is HTTPS, so drivers can share GPS through it.
+- The server reads `X-Forwarded-Proto` to mark cookies Secure, and its Content Security Policy allows only its own files plus OpenStreetMap tiles.
 
 ## Security and privacy
 
-- Session cookies are random 32-byte tokens; only their SHA-256 is stored. Staff PINs are hashed with scrypt. OTP attempts are limited.
-- Content Security Policy, `nosniff`, same-origin referrer and frame protection on every response. The server only serves the app's own files: never `server/`, `.env` or the database.
-- Every input is checked and trimmed on the server. Amounts and prices are always computed on the server.
-- Evidence (house, vehicle or staff numbers, proof photos) is visible only to staff, everywhere: in the API, in the Claude database rules, and in PostgreSQL row-level security.
+- Session cookies are random 32-byte tokens; only their SHA-256 is stored. Staff PINs are hashed with scrypt. OTP attempts are limited. A staff member whose account is switched off is logged out at their next request.
+- Content Security Policy, `nosniff`, same-origin referrer and frame protection on every response. The server only serves the website's own files: never `server/`, `.env` or the database.
+- Every input is checked and trimmed on the server. Amounts, prices and ETAs are always computed on the server.
+- ID and address proofs are seen only by ward officers and call-centre agents: in the API, and in PostgreSQL row-level security. Evidence is visible only to officers, agents and marshals.
 - The public map never carries a citizen's name, phone, user ID, details or photo, and never shows reports about a person or a staff member. That is "trace the cause, not the culprit" in code.
-- In the Claude-hosted page, the database rules are: shared data for people who can use the page; citizens' own profiles and inboxes private to them (staff can reach them); evidence write-only for citizens and readable by staff only. Anyone who can only view the page gets the full demo in their own browser instead.
-
-## Adding another database
-
-Write a store with the methods in `server/store-sqlite.js` (`getUser`, `saveComplaint`, `listSpotReports`, `addNotif`, `nextId`, `putPhoto` and the rest). The objects it takes and returns are plain JSON, so `shared/service.js` and the whole app work unchanged. `db/postgres/schema.sql` already has the tables for a PostgreSQL store.
+- On the Claude-hosted page, the database rules keep staff accounts to the page owner and editors, citizens' profiles and inboxes private to them, and evidence write-only for citizens. Photos a citizen sends there (ID proofs included) can be opened only by that citizen and the page owner and editors. The page owner works in the staff version with their Claude sign-in, in any role.
 
 ## Going to production
 
 1. **Database:** PostgreSQL with PostGIS (`db/postgres/schema.sql`), on Supabase or the city's servers. The API sets `app.user_id` or `app.staff_id` per request so row-level security applies.
-2. **Photos:** object storage (S3 or Supabase Storage), with faces and number plates blurred before saving.
-3. **SMS, calls and OTP:** an Indian provider such as MSG91 or Exotel, used for login codes and for notifications whose channel is `sms` or `call`.
-4. **Live auto:** BSWML's vehicle GPS feed into `vehicle_positions`, in place of the 90-second demo route. This needs a data-sharing agreement with BSWML.
-5. **AI:** the Claude API key stays on the server; prompts are in `shared/prompts.js`.
+2. **Photos:** object storage (S3 or Supabase Storage), with faces and number plates blurred before saving. ID proofs in a separate, access-logged bucket.
+3. **SMS, calls and OTP:** an Indian provider such as MSG91 or Exotel, for login codes and for alerts whose channel is `sms` or `call`.
+4. **Trucks:** BSWML's vehicle GPS feed into `vehicle_positions`, alongside the drivers' phones. This needs a data-sharing agreement with BSWML.
+5. **Hosting:** a named Cloudflare tunnel with the ward's own domain, or any cloud server; the same `npm start`.
+6. **AI:** the Claude API key stays on the server; prompts are in `shared/prompts.js`.

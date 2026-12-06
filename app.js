@@ -1,47 +1,56 @@
-/* KasaTrace citizen app demo. Team Invictus, HackBites 4.0. */
+/* KasaTrace citizen website. Team Invictus, HackBites 4.0. */
 {
 'use strict';
 const S = window.KT_STR || {en:{}};
-const SEED = window.KTSeed, PR = window.KTPrompts, DATA = window.KTData;
+const SEED = window.KTSeed, PR = window.KTPrompts, DATA = window.KTData, KM = window.KTMap;
 const NATIVE = {en:'English', hi:'हिन्दी', kn:'ಕನ್ನಡ'};
 const ENGN = {en:'English', hi:'Hindi', kn:'Kannada'};
 const LOC = {en:'en-IN', hi:'hi-IN', kn:'kn-IN'};
-const LNAME = {en:'English', hi:'Hindi (in Devanagari script)', kn:'Kannada (in Kannada script)'};
 const SIZES = ['16px', '18.5px', '21px'];
-const KEY = 'kasatrace-demo-v1';
+const KEY = 'kasatrace-site-v3';
 const DAY = 86400000;
 const $ = (q, r) => (r || document).querySelector(q);
 const $$ = (q, r) => Array.from((r || document).querySelectorAll(q));
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const sum = a => a.reduce((x, y) => x + y, 0);
+const r6 = v => Math.round(v * 1e6) / 1e6;
+const staffShown = () => document.body.classList.contains('staff-mode');
 
 /* ---------- state ---------- */
 function startOfDay(d){ const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
 /* Device settings and a cached copy of this citizen's data. The data itself lives in the backend (see data.js). */
 function fresh(){
   return {
-    v:2, lang:null, mode:'light', size:0, readAloud:true, logged:false,
-    user:{name:'', phone:'', address:SEED.DEFAULT_ADDRESS, street:SEED.DEFAULT_STREET},
+    v:3, lang:null, mode:'light', size:0, readAloud:true, logged:false,
+    user:{name:'', phone:'', address:'', street:'', verified:false, routeId:null, home:null, verify:{status:'none'}},
     complaints:[], notifs:[], sales:[], missed:{count:0, mine:false, alertedAt:0},
-    prefs:Object.assign({}, SEED.DEFAULT_PREFS), spots:[], mapReports:[], route:null, pickup:null, sched:{dryDays:SEED.WARD.dryDays}, bkSeen:''
+    prefs:Object.assign({}, SEED.DEFAULT_PREFS), spots:[], mapReports:[], route:null, pickup:null,
+    sched:{dryDays:SEED.WARD.dryDays, slot:SEED.WARD.slot}, rates:SEED.RATES, ward:{center:SEED.WARD.center, zoom:SEED.WARD.zoom}, bkSeen:''
   };
 }
 let st = fresh();
 try {
   const raw = JSON.parse(localStorage.getItem(KEY) || 'null');
-  if (raw && raw.v === 2) st = Object.assign(fresh(), raw);
-  else if (raw) st = Object.assign(fresh(), {lang:raw.lang || null, mode:raw.mode || 'light', size:raw.size || 0, readAloud:raw.readAloud !== false});
+  if (raw && raw.v === 3) st = Object.assign(fresh(), raw);
+  else {
+    const old = JSON.parse(localStorage.getItem('kasatrace-demo-v1') || 'null');   // keep the look settings from the demo build
+    if (old) st = Object.assign(fresh(), {lang:old.lang || null, mode:old.mode || 'light', size:old.size || 0, readAloud:old.readAloud !== false});
+    try { localStorage.removeItem('kasatrace-demo-v1'); } catch (e) {}
+  }
 } catch (e) {}
 function save(){ try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) {} }
 let skew = 0;
 const now = () => Date.now() + skew;
 const spots = () => (st.spots && st.spots.length) ? st.spots : SEED.SPOTS;
+let trk = null;   // where this citizen's area truck is (from the backend, refreshed every few seconds)
 
-const freshRF = () => ({cat:null, file:null, url:'', video:false, ai:null, placeMode:'home', place:'', spotId:null, who:'unknown', whoId:'', details:'', confirm:false, errs:{}, sentId:null, sending:false});
-const freshBK = () => ({type:null, aiType:null, kg:0, veh:'auto', aiVeh:null, when:'now', addr:st.user.address, phase:'form', t1:0, otp:'', price:0, file:null, url:'', ai:null, est:null});
-const freshSell = () => ({q:{news:0, card:0, pet:0, hard:0, alu:0, books:0}, slot:0, done:null});
-const U = {tab:'home', stack:[], repTab:'new', rf:freshRF(), bk:freshBK(), sell:freshSell(),
+const freshRF = () => ({cat:null, file:null, url:'', video:false, ai:null, placeMode:'home', place:'', spotId:null, who:'unknown', whoId:'', details:'', confirm:false,
+  lat:null, lng:null, acc:null, locBusy:false, locMsg:'', errs:{}, sentId:null, sending:false});
+const freshBK = () => ({type:null, aiType:null, kg:0, veh:'auto', aiVeh:null, when:'now', addr:st.user.address, phase:'form', file:null, url:'', ai:null, est:null, lat:null, lng:null, locBusy:false, locErr:''});
+const freshSell = () => ({q:{}, slot:0, done:null});
+const freshVF = () => ({idType:null, file:null, url:'', lat:null, lng:null, acc:null, locBusy:false, locMsg:'', address:st.user.address || '', street:st.user.street || '', errs:{}, sending:false, editing:false});
+const U = {tab:'home', stack:[], repTab:'new', rf:freshRF(), bk:freshBK(), sell:freshSell(), vf:freshVF(),
   chat:[], chatDraft:'', chatBusy:false, cb:{text:'', phase:'form', result:null, err:''},
   login:{step:'phone', phone:'', otp:'', err:''}, mapFilter:'all', spotAI:{}, sheet:null, call:null,
   speaking:false, lastView:''};
@@ -60,10 +69,13 @@ const fDow = d => fmt(new Date(d), {weekday:'short'});
 const fDay = d => fmt(new Date(d), {weekday:'short', day:'numeric', month:'short'});
 const fmtEN = d => new Intl.DateTimeFormat('en-IN', {weekday:'long', day:'numeric', month:'long'}).format(d);
 function fWhen(ts){ return startOfDay(new Date(ts)).getTime() === startOfDay(new Date()).getTime() ? fTime(ts) : fDM(ts) + ', ' + fTime(ts); }
+function fAgo(ts){ const m = Math.round((now() - ts) / 60000); return m < 1 ? tt('ago_now') : m < 60 ? tt('ago_min', {n:m}) : tt('ago_h', {n:Math.round(m / 60)}); }
 const inr = n => '₹' + Math.round(n).toLocaleString('en-IN');
 const fPhone = p => (p && p.length === 10) ? p.slice(0, 5) + ' ' + p.slice(5) : (p || '');
-function fSim(mins){ const d = new Date(); d.setHours(0, Math.round(mins), 0, 0); return fTime(d.getTime()); }
-function firstName(){ return ((st.user.name || '').trim().split(/\s+/)[0]) || tt('demo_name'); }
+function firstName(){ return ((st.user.name || '').trim().split(/\s+/)[0]) || ''; }
+const slotText = () => !st.sched.slot || st.sched.slot === SEED.WARD.slot ? tt('usual_slot') : st.sched.slot;
+const isDry = d => (st.sched.dryDays || []).includes(new Date(d).getDay());
+const rates = () => (Array.isArray(st.rates) && st.rates.length ? st.rates : SEED.RATES);
 
 /* ---------- icons and pictures ---------- */
 const IC = {
@@ -105,7 +117,8 @@ const IC = {
   staff:'<circle cx="9" cy="7" r="3"/><path d="M3.5 20a5.5 5.5 0 0 1 11 0"/><path d="M17 4v11M14.5 15h5"/>',
   dump:'<path d="M3 20h18"/><path d="M6 20l2-6h8l2 6"/><path d="M9.5 14l1-4h3l1 4"/><path d="M12 3v4"/>',
   bag:'<path d="M6 8h12l-1 12H7z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/>',
-  dots:'<circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/>'
+  dots:'<circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/>',
+  card:'<rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="8.5" cy="11" r="2"/><path d="M5.5 16c.6-1.6 1.7-2.4 3-2.4s2.4.8 3 2.4M14 10h4M14 13h3"/>'
 };
 const ic = (n, c) => `<svg class="ic ${c || ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n] || ''}</svg>`;
 const logo = (s = 36) => `<svg class="logo" width="${s}" height="${s}" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="var(--brand)"/><path d="M20 32s-8.5-7.4-8.5-14.2a8.5 8.5 0 0 1 17 0C28.5 24.6 20 32 20 32z" fill="var(--brand-ink)"/><path d="M16.6 20.8c.2-3.6 2.4-5.8 6.6-6.3-.3 4-2.6 6.2-6.6 6.3z" fill="var(--brand)"/></svg>`;
@@ -123,26 +136,19 @@ function artSvg(){
 </svg>`;
 }
 
-/* ---------- sample data ---------- */
+/* ---------- fixed lists ---------- */
 const CATS = [{k:'dumping', icon:'dump'}, {k:'person', icon:'eye'}, {k:'staff', icon:'staff'}, {k:'missed', icon:'truck'}, {k:'other', icon:'dots'}];
 const CICON = {dumping:'dump', person:'eye', staff:'staff', missed:'truck', other:'dots'};
 const WHO = {person:['unknown', 'house', 'vehicle'], staff:['collector', 'sweeper', 'official']};
-const BTYPES = [['dry', 'box'], ['wet', 'drop'], ['garden', 'leaf'], ['bulky', 'sofa']];
 const SIZE_EST = {s:{kg:3, min:1, max:5}, m:{kg:8, min:6, max:12}, l:{kg:25, min:15, max:50}};
-const RC = [{k:'news', rate:14}, {k:'card', rate:8}, {k:'pet', rate:12}, {k:'hard', rate:9}, {k:'alu', rate:90}, {k:'books', rate:10}];
-const VEH = 'KA 02 HF 2290', DRIVER = 'Ravi K.';
-const SCREEN_KEY = {report:'svc_report', track:'tab_track', map:'svc_map', book:'svc_book', kasa:'tab_kasa', sell:'svc_sell', callback:'request_call', settings:'settings'};
-const CBMAP = {'missed pickup':'missed', 'illegal dumping':'dumping', 'staff behaviour':'staff', 'billing or payment':'billing', 'app problem':'app', 'other':'other'};
+const SCREEN_KEY = {report:'svc_report', track:'tab_track', map:'svc_map', book:'svc_book', kasa:'tab_kasa', sell:'svc_sell', callback:'request_call', settings:'settings', verify:'ver_title'};
 const CBKEY = {missed:'cat_missed', dumping:'cat_dumping', staff:'cat_staff', billing:'cbc_billing', app:'cbc_app', other:'cat_other'};
-/* ---------- map geometry (shared with the server: shared/seed.js) ---------- */
-const {RT, HOME, HOME_P, BK} = SEED;
-const SIM0 = SEED.ROUTE_START_MIN, SIMN = SEED.ROUTE_MIN, RDUR = SEED.ROUTE_MS, BKDUR = SEED.PICKUP_TRAVEL_MS;
 
-function mapSvg(o){
-  o = o || {};
+/* ---------- the drawn map (used where street-map tiles cannot load) ---------- */
+function drawnBase(){
   const C = [150, 200, 250, 300];
   const tx = (x, y, s, cls, anc, rot) => `<text x="${x}" y="${y}" class="${cls || 'ml'}"${anc ? ` text-anchor="${anc}"` : ''}${rot ? ` transform="rotate(${rot} ${x} ${y})"` : ''}>${esc(s)}</text>`;
-  let s = `<svg class="map" viewBox="0 0 360 460" role="img" aria-label="${esc(tt('map_alt'))}"><rect width="360" height="460" fill="var(--land)"/>`;
+  let s = `<svg class="map" viewBox="0 0 360 460" preserveAspectRatio="none" aria-hidden="true"><rect width="360" height="460" fill="var(--land)"/>`;
   s += '<rect x="64" y="324" width="122" height="76" rx="16" fill="var(--park)"/><g fill="var(--tree)">' + [[84, 344], [110, 360], [138, 342], [164, 364], [92, 382], [150, 384]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="7"/>`).join('') + '</g>';
   s += '<rect x="222" y="324" width="112" height="96" rx="14" fill="var(--campus)"/>';
   const bands = [[158, 192], [208, 242], [258, 292]], xs = [[80, 124], [132, 196], [214, 268], [276, 322]];
@@ -154,42 +160,152 @@ function mapSvg(o){
   s += '<g transform="translate(106 59)"><rect x="-9" y="-9" width="18" height="18" rx="5" fill="var(--metro)"/><text y="4" text-anchor="middle" class="mm">M</text></g>';
   s += '<path d="M193 52V42a12 12 0 0 1 24 0v10" stroke="var(--arch)" stroke-width="4" fill="none" stroke-linecap="round"/>';
   s += '<path d="M31 440h18v-8l-9-10-9 10z" fill="var(--temple)"/>';
-  if (o.amber) s += `<path d="M64 250 L336 250" stroke="var(--amber-pin)" stroke-width="8" stroke-linecap="round"/><g transform="translate(262 232)"><rect x="-48" y="-10" width="96" height="20" rx="10" fill="var(--amber-pin)"/><text y="3.5" text-anchor="middle" class="mtag">${esc(tt('m_missed'))}</text></g>`;
   s += tx(252, 44, tt('m_mysore'), 'ml strong', null, -7.5) + tx(78, 86, tt('m_metro')) + tx(222, 67, tt('m_arch')) + tx(216, 132, tt('m_ideal'), 'ml strong');
   C.forEach((y, i) => { s += tx(6, y + 3.5, tt('m_c' + (i + 1))); });
   s += tx(278, 366, tt('m_gat1'), 'ml strong', 'middle') + tx(278, 380, tt('m_gat2'), 'ml strong', 'middle') + tx(54, 438, tt('m_temple'));
-  if (o.route){
-    s += `<polyline points="${RT.pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="var(--brand)" stroke-width="3.5" stroke-dasharray="1 7" stroke-linecap="round"/>`;
-    s += [RT.pts[0], RT.pts[2], RT.pts[6], RT.pts[7]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="4.5" fill="var(--surface)" stroke="var(--brand)" stroke-width="2.5"/>`).join('');
-  }
-  if (o.book) s += `<polyline points="${BK.pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="var(--brand)" stroke-width="3.5" stroke-dasharray="1 7" stroke-linecap="round"/>`;
-  if (o.pins){
-    if (!o.filter || o.filter === 'all') (st.mapReports || []).forEach(m => { if (m.x == null) return; s += `<g class="pin rep" data-act="rep" data-id="${esc(m.id)}" tabindex="0" role="button" aria-label="${esc(tt('rep_title') + ': ' + tt('cat_' + m.cat))}" transform="translate(${(+m.x).toFixed(1)} ${(+m.y).toFixed(1)})"><circle r="13" fill="transparent"/><circle class="pc" r="6.5" fill="var(--rep-pin)" stroke="var(--pin-ring)" stroke-width="2"/></g>`; });
-    spots().filter(p => !o.filter || o.filter === 'all' || p.k === o.filter).forEach(p => {
-      const col = p.k === 'g' ? 'var(--green-pin)' : p.k === 'r' ? 'var(--red-pin)' : 'var(--amber-pin)';
-      const g = p.k === 'g' ? 'M-4.2 .2l2.8 2.8 5.4-5.8' : p.k === 'r' ? 'M-3.6-3.6l7.2 7.2M3.6-3.6l-7.2 7.2' : 'M0-5v5.2M0 4.2v.4';
-      s += `<g class="pin" data-act="spot" data-id="${p.id}" tabindex="0" role="button" aria-label="${esc(L(p.name))}" transform="translate(${p.x} ${p.y})">${p.k === 'y' ? `<circle r="15" fill="none" stroke="${col}" stroke-width="2.5" class="pulse"/>` : ''}<circle r="20" fill="transparent"/><circle class="pc" r="11.5" fill="${col}" stroke="var(--pin-ring)" stroke-width="2.5"/><path d="${g}" stroke="#fff" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>`;
-    });
-  }
-  s += `<g transform="translate(${HOME[0]} ${HOME[1]})"><circle r="16" fill="var(--blue)" opacity=".18"/><circle r="8" fill="var(--blue)" stroke="var(--pin-ring)" stroke-width="3"/></g>` + tx(HOME[0], HOME[1] - 19, tt('m_you'), 'ml you', 'middle');
-  const veh = (attr, x, y) => `<g ${attr} transform="translate(${x.toFixed(1)} ${y.toFixed(1)})"><circle r="13" fill="var(--brand)" stroke="var(--pin-ring)" stroke-width="3"/><path d="M-7-3.5h7.5v7h-7.5zM.5-1H4l2.5 2.5v3h-6z" fill="var(--brand-ink)"/></g>`;
-  if (o.route){ const r = routeInfo(); s += veh('data-veh', r.x, r.y); }
-  if (o.book){ const [x, y] = BK.at(bkP()); s += veh('data-bkveh', x, y); }
   return s + '</svg>';
 }
 
-/* ---------- route, booking and complaint timing ---------- */
-function routeInfo(){
-  const R = st.route, t = now();
-  const started = !!(R && R.startedAt && R.day === SEED.dayKey(t));
-  const p = started ? Math.max(0, Math.min(1, (t - R.startedAt) / (R.durMs || RDUR))) : 0;
-  const [x, y] = RT.at(p);
-  return {run:started && p < 1, done:started && p >= 1, started, p, x, y, eta:Math.max(0, (HOME_P - p) * SIMN), near:Math.abs(p - HOME_P) < 0.02};
+window.KTDrawn = drawnBase;   // the staff version draws the same fallback map
+
+/* ---------- maps on the screen ---------- */
+const MAPS = {}, MAPVIEW = {}, FITKEY = {};
+function unmountMaps(){ for (const k of Object.keys(MAPS)){ try { MAPVIEW[k] = MAPS[k].view(); MAPS[k].destroy(); } catch (e) {} delete MAPS[k]; } }
+function mountMaps(){
+  if (!KM) return;
+  $$('[data-map]').forEach(el => {
+    const name = el.dataset.map;
+    const w = st.ward || {};
+    const m = KM.create(el, {center:w.center || SEED.WARD.center, zoom:w.zoom || SEED.WARD.zoom, tiles:DATA.tiles !== false, toXY:SEED.toXY, drawn:drawnBase,
+      label:tt('map_alt'), onTap:TAPS[name] || null});
+    MAPS[name] = m;
+    if (TAPS[name]) m.setPicking(true);
+    if (MAPVIEW[name]){ m.setView(MAPVIEW[name].center, MAPVIEW[name].zoom); m.fit([]); }
+    fillMap(name);
+  });
 }
-const STOPS = () => [{k:'m_c1', p:0}, {k:'m_c2', p:RT.pAt(2)}, {k:'m_c3', p:HOME_P, you:true}, {k:'m_c4', p:RT.pAt(6)}, {k:'stop_end', p:1}];
-function bkP(){ const p = st.pickup; if (!p) return 0; return p.status === 'onway' ? Math.min(1, (now() - (p.onwayAt || now())) / BKDUR) : (p.status === 'arrived' || p.status === 'done') ? 1 : 0; }
+const TAPS = {
+  verify: ll => { const F = U.vf; F.lat = ll.lat; F.lng = ll.lng; F.acc = null; F.locMsg = 'pinned'; fillMap('verify'); const m = $('#vf-locmsg'); if (m) m.innerHTML = locMsg(F); },
+  rgps: ll => { const R = U.rf; R.lat = ll.lat; R.lng = ll.lng; R.acc = null; R.locMsg = 'pinned'; R.errs.place = false; fillMap('rgps'); const m = $('#rf-locmsg'); if (m) m.innerHTML = locMsg(R); }
+};
+function fillMap(name){
+  const m = MAPS[name]; if (!m || !KM) return;
+  const I = KM.ICON, mk = [], ln = [];
+  let fit = [], fixed = false;
+  const home = st.user.home;
+  if (name === 'kasa'){
+    const R = (trk && trk.route) || st.route;
+    if (R && Array.isArray(R.path) && R.path.length > 1){ ln.push({path:R.path, xy:R.pathXY, color:R.color || '#0B7A47', width:5}); fit = fit.concat(R.path); }
+    if (home){ mk.push({id:'home', lat:home[0], lng:home[1], html:I.home(), title:tt('legend_you'), z:3}); fit.push(home); }
+    const v = trk && trk.vehicle;
+    if (v && v.pos) mk.push({id:'veh', lat:v.pos.lat, lng:v.pos.lng, xy:alongXY(R, v.pos.lat, v.pos.lng), html:I.truck(R && R.color, v.status), anim:true, z:6, title:v.vehicleNo});
+  } else if (name === 'map'){
+    const F = U.mapFilter;
+    spots().filter(s => F === 'all' || s.k === F).forEach(s => { mk.push({id:'s' + s.id, lat:s.lat, lng:s.lng, xy:s.x != null ? [s.x, s.y] : null, html:I.spot(s.k), title:L(s.name), z:4, onClick:() => act('spot', null, s.id)}); fit.push([s.lat, s.lng]); });
+    if (F === 'all') (st.mapReports || []).forEach(r => { const p = repLL(r), sp = r.spotId && spots().find(x => x.id === r.spotId); if (p) mk.push({id:'r' + r.id, lat:p[0], lng:p[1], xy:sp && sp.x != null ? [sp.x + 14, sp.y - 12] : (r.x != null ? [r.x, r.y] : null), html:I.report(), title:tt('rep_title') + ': ' + tt('cat_' + r.cat), z:2, onClick:() => act('rep', null, r.id)}); });
+    if (home){ mk.push({id:'home', lat:home[0], lng:home[1], html:I.home(), title:tt('legend_you'), z:5}); fit.push(home); }
+  } else if (name === 'book'){
+    const p = trk && trk.pickup, at = (p && p.home) || (st.pickup && st.pickup.home) || home;
+    if (at){ mk.push({id:'home', lat:at[0], lng:at[1], html:I.home(), title:tt('legend_you'), z:3}); fit = [at, SEED.DEPOT]; }
+    if (p && p.pos) mk.push({id:'veh', lat:p.pos.lat, lng:p.pos.lng, html:I.truck('#0B7A47'), anim:true, z:6, title:p.vehicleNo || ''});
+  } else if (name === 'verify'){
+    const F = U.vf, pin = F.lat != null ? [F.lat, F.lng] : null;
+    if (pin) mk.push({id:'pin', lat:pin[0], lng:pin[1], html:I.pin('#2563EB'), title:tt('legend_you'), z:5});
+    fixed = true; fit = pin ? [pin] : [];
+  } else if (name === 'rgps'){
+    const R = U.rf, pin = R.lat != null ? [R.lat, R.lng] : null;
+    if (pin) mk.push({id:'pin', lat:pin[0], lng:pin[1], html:I.pin('#D9412F'), z:5});
+    fixed = true; fit = pin ? [pin] : [];
+  } else if (name === 'myhome'){
+    if (home){ mk.push({id:'home', lat:home[0], lng:home[1], html:I.home(), z:3}); fit = [home]; }
+    const R = st.route; if (R && R.path && R.path.length > 1){ ln.push({path:R.path, xy:R.pathXY, color:R.color || '#0B7A47', width:4, opacity:.6}); fit = fit.concat(R.path); }
+  }
+  m.setLines(ln); m.setMarkers(mk);
+  const key = fixed ? 'fixed' : JSON.stringify(fit.length ? [fit[0], fit[fit.length - 1], fit.length] : []);
+  if (FITKEY[name] !== key){
+    FITKEY[name] = key;
+    if (fixed){ if (!MAPVIEW[name]) m.setView(fit[0] || (st.ward && st.ward.center) || SEED.WARD.center, fit[0] ? 17 : 16); }
+    else if (fit.length) m.fit(fit, true, name === 'book' ? 17 : 16);
+  }
+}
+const alongXY = (R, lat, lng) => KM ? KM.alongXY(R, lat, lng) : null;
+const repLL = r => (r.lat != null && r.lng != null) ? [r.lat, r.lng] : (r.x != null ? SEED.toLL(r.x, r.y) : null);
+function dropMapViews(){ Object.keys(MAPVIEW).forEach(k => delete MAPVIEW[k]); Object.keys(FITKEY).forEach(k => delete FITKEY[k]); }
+
+/* ---------- the area truck: what to tell the citizen ---------- */
+function trackInfo(){
+  const v = st.user.verify || {status:'none'};
+  if (!st.user.verified) return {k:v.status === 'pending' ? 'pending' : 'unverified'};
+  const T = trk;
+  if (!T) return {k:'loading'};
+  if (!T.verified) return {k:T.status === 'pending' ? 'pending' : 'unverified'};
+  if (!T.route || !T.vehicle) return {k:'none', T};
+  const veh = T.vehicle, pos = veh.pos;
+  const base = {T, veh, pos};
+  if (T.state === 'broken') return Object.assign({k:'broken'}, base);
+  if (T.state === 'not_started') return Object.assign({k:'not_started'}, base);
+  if (T.state === 'done') return Object.assign({k:'done'}, base);
+  if (!pos || pos.source === 'last') return Object.assign({k:'wait'}, base);
+  const e = T.eta;
+  if (!e) return Object.assign({k:'running'}, base);
+  if (e.near) return Object.assign({k:'near', e}, base);
+  if (e.ahead && e.min != null) return Object.assign({k:'eta', e, n:Math.max(1, Math.ceil(e.min))}, base);
+  return Object.assign({k:'passed', e}, base);
+}
+const LIVE = ['eta', 'near', 'passed', 'running', 'wait'];
+const sigOf = I => [I.k, I.n || '', I.veh ? I.veh.vehicleNo : '', I.veh ? I.veh.replacedFrom || '' : '', I.veh ? I.veh.driverName : '', I.pos ? I.pos.source : '', I.pos && I.pos.source === 'last' ? fAgo(I.pos.at) : ''].join('|');
+function vehLine(v){ return tt('veh_' + (v.kind === 'truck' ? 'truck' : 'auto')) + ' ' + v.vehicleNo + (v.driverName ? ' · ' + tt('driver_name', {name:v.driverName}) : ''); }
+function srcChip(I){
+  const p = I.pos; if (!p) return '';
+  if (p.source === 'gps') return `<span class="src live">${t('trk_live')}</span>`;
+  if (p.source === 'sim') return `<span class="src">${t('trk_sim')}</span>`;
+  return `<span class="src">${t('trk_last', {ago:fAgo(p.at)})}</span>`;
+}
+function kStatus(I){
+  const lv = `<b><i class="livedot"></i>${t('trk_running')}</b>`;
+  const repl = I.veh && I.veh.replacedFrom && I.k !== 'broken' ? `<span class="repl">${ic('truck')}${t('trk_replaced', {veh:I.veh.vehicleNo})}</span>` : '';
+  switch (I.k){
+    case 'loading': return `<span>${spin()}</span>`;
+    case 'none': return `<b>${t('trk_none')}</b>`;
+    case 'not_started': return `<b>${t('route_not_started')}</b><span>${t('usual_time', {time:slotText()})}</span>${repl}`;
+    case 'done': return `<b>${t('route_done')}</b><span>${t('route_done_d')}</span>`;
+    case 'broken': return `<b>${ic('alert')}${t('trk_broken_t')}</b><span>${t('trk_broken_b')}</span>`;
+    case 'wait': return `${lv}<span>${t('trk_wait')}</span>${repl}`;
+    case 'eta': return `${lv}<span>${t('trk_eta', {n:I.n})}</span>${repl}`;
+    case 'near': return `${lv}<span>${t('trk_near')}</span>${repl}`;
+    case 'passed': return `${lv}<span>${t('trk_passed')}</span>${repl}`;
+    default: return `${lv}${repl}`;
+  }
+}
+function kCard(I){
+  const R = (I.T && I.T.route) || st.route;
+  return `<div class="kh"><span class="kh-ic">${ic('truck')}</span><div class="grow"><b>${t('trk_title')}${R ? ' · ' + esc(R.name) : ''}</b><p class="sub">${I.veh ? esc(vehLine(I.veh)) : I.k === 'loading' ? '' : t('trk_none')}</p></div>${srcChip(I)}</div>
+<div class="kstat${LIVE.includes(I.k) ? ' live' : ''}${I.k === 'broken' ? ' bad' : ''}">${kStatus(I)}</div>`;
+}
+function heroHtml(I){
+  const live = LIVE.includes(I.k);
+  let big = slotText(), sub = '', btn = `<button class="btn" data-act="tab" data-v="kasa">${ic('truck')}${t('track_truck')}</button>`;
+  switch (I.k){
+    case 'unverified': sub = tt('trk_verify'); btn = `<button class="btn" data-act="open" data-v="verify">${ic('shield')}${t('ver_btn')}</button>`; break;
+    case 'pending': sub = tt('trk_pending'); btn = `<button class="btn" data-act="tab" data-v="kasa">${ic('clock')}${t('tab_kasa')}</button>`; break;
+    case 'none': sub = tt('trk_none'); break;
+    case 'not_started': sub = tt('route_not_started'); break;
+    case 'done': big = tt('hero_done'); sub = tt('route_done'); break;
+    case 'broken': big = tt('hero_broken'); sub = tt('trk_broken_b'); break;
+    case 'wait': sub = tt('trk_wait'); break;
+    case 'eta': big = tt('in_min', {n:I.n}); sub = tt('trk_eta', {n:I.n}); break;
+    case 'near': big = tt('here_now'); sub = tt('trk_near'); break;
+    case 'passed': big = tt('hero_passed'); sub = tt('trk_passed'); break;
+    case 'running': sub = tt('trk_running'); break;
+  }
+  if (I.veh && I.veh.replacedFrom && I.k !== 'broken') sub = tt('trk_replaced', {veh:I.veh.vehicleNo}) + '. ' + sub;
+  const pill = live ? '<i class="livedot"></i>' + t('live') : (I.k === 'unverified' ? t('hero_verify') : t('next_pickup'));
+  return `<section class="hero${I.k === 'broken' ? ' bad' : ''}" id="hero"><span class="pill">${pill}</span><p class="hero-k">${t(isDry(now()) ? 'today_dry' : 'today_wet')}</p><p class="big">${esc(big)}</p><p class="hero-s">${esc(sub)}</p>${btn}${heroArt()}</section>`;
+}
+
+/* ---------- complaint timing ---------- */
 function stepOf(c){ return Math.max(0, Math.min(3, c.step || 0)); }
-const stepKeys = c => c.cat === 'missed' ? ['st_submitted', 'st_alerted', 'st_auto_coming', 'st_resolved'] : ['st_submitted', 'st_assigned', 'st_progress', 'st_resolved'];
+const stepKeys = c => SEED.stepKeys(c.cat);
 function stepTimes(c){ const ts = [c.filedAt]; (c.events || []).forEach(e => { if (e && e.step >= 0 && e.step <= 3) ts[e.step] = e.at; }); return [0, 1, 2, 3].map(i => ts[i] || null); }
 const checkDays = c => c.resolvedAt ? Math.max(0, Math.floor((now() - c.resolvedAt) / DAY)) : 0;
 function placeName(c, en){ return c.placeKey ? (en ? (S.en[c.placeKey] || c.placeKey) : tt(c.placeKey)) : (c.place || ''); }
@@ -198,7 +314,7 @@ const priceFor = SEED.priceFor;
 /* ---------- notifications ---------- */
 function rv(v){ const o = {}; Object.keys(v || {}).forEach(k => { const x = v[k]; o[k] = (typeof x === 'string' && x.startsWith('@d:')) ? fDay(Number(x.slice(3))) : (typeof x === 'string' && x.startsWith('@')) ? tt(x.slice(1)) : x; }); return o; }
 function nText(n){ const v = rv(n.v); return [tt(n.tk, v), tt(n.bk, v)]; }
-/* Notifications are created by the backend (staff updates, route alerts, pickups...). New ones pop up here. */
+/* Notifications are made by the backend (staff updates, verification, truck alerts, pickups…). New ones pop up here. */
 const shown = new Set(); let booted = false;
 function showNotif(n){
   if (n.kind === 'call'){ U.call = {k:n.bk, v:n.v, on:false}; renderOverlay(); return; }
@@ -209,7 +325,7 @@ function takeNotifs(list){
   (list || []).forEach(n => { if (!shown.has(n.id)){ shown.add(n.id); if (booted && !n.read) neu.push(n); } });
   neu.slice(0, 3).reverse().forEach(showNotif);
 }
-function errText(e){ const c = e && e.code; return c === 'offline' || c === 'unavailable' ? tt('err_offline') : (e && e.message && !/^[a-z_]+$/.test(e.message) && st.lang === 'en') ? e.message : tt('err_offline'); }
+function errText(e){ const c = e && e.code; return c === 'offline' || c === 'unavailable' ? tt('err_offline') : (e && e.message && !/^[a-z_]+$/.test(e.message) && (st.lang || 'en') === 'en') ? e.message : tt('err_offline'); }
 function failToast(e){ console.warn('KasaTrace:', e); toast(tt('save_failed'), errText(e), 'app', 'alert'); }
 function toast(title, body, kind, icon){
   const box = $('#toasts'); if (!box) return;
@@ -221,15 +337,11 @@ function toast(title, body, kind, icon){
   el.addEventListener('click', () => el.remove());
   box.appendChild(el);
   while (box.children.length > 3) box.firstElementChild.remove();
-  setTimeout(() => el.remove(), 4500);
+  setTimeout(() => el.remove(), 5000);
 }
 function updateBadge(){
   const n = st.notifs.filter(x => !x.read).length;
   $$('[data-act="notifs"]').forEach(b => { let el = b.querySelector('.badge'); if (!n){ if (el) el.remove(); return; } if (!el){ el = document.createElement('span'); el.className = 'badge'; b.appendChild(el); } el.textContent = n > 9 ? '9+' : String(n); });
-}
-async function fiveAlert(){
-  try { const n = await DATA.call('addNotif', {tk:'nt_5_t', kind:st.prefs.via, icon:'truck'}); shown.add(n.id); st.notifs.unshift(n); save(); showNotif(n); updateBadge(); }
-  catch (e){ failToast(e); }
 }
 
 /* ---------- sync with the backend ---------- */
@@ -237,11 +349,12 @@ let unwatch = null, refreshing = false, again = false, rTimer = null, pendingRen
 /* Shared data is untrusted: keep only values the screens know how to show. */
 const okId = v => /^[A-Za-z0-9_.:-]{1,40}$/.test(String(v || ''));
 const step3 = v => Math.max(0, Math.min(3, Math.round(+v) || 0));
+const num = v => v == null || v === '' || !isFinite(+v) ? null : +v;
 function cleanBoot(b){
   const cat = c => SEED.CATS.includes(c) ? c : 'other';
   b.complaints = (b.complaints || []).filter(c => okId(c.id)).map(c => Object.assign(c, {cat:cat(c.cat), step:step3(c.step), detailsKey:c.detailsKey === 'missed_auto_detail' ? c.detailsKey : undefined}));
-  b.mapReports = (b.mapReports || []).filter(m => okId(m.id) && isFinite(+m.x) && isFinite(+m.y)).map(m => Object.assign(m, {cat:cat(m.cat), step:step3(m.step), x:+m.x, y:+m.y, spotId:okId(m.spotId) ? m.spotId : null}));
-  b.spots = (b.spots || []).filter(s => okId(s.id) && s.name && typeof s.name === 'object').map(s => Object.assign(s, {k:['g', 'r', 'y'].includes(s.k) ? s.k : 'y', x:+s.x || 0, y:+s.y || 0,
+  b.mapReports = (b.mapReports || []).filter(m => okId(m.id)).map(m => Object.assign(m, {cat:cat(m.cat), step:step3(m.step), lat:num(m.lat), lng:num(m.lng), x:num(m.x), y:num(m.y), spotId:okId(m.spotId) ? m.spotId : null})).filter(m => repLL(m));
+  b.spots = (b.spots || []).filter(s => okId(s.id) && s.name && typeof s.name === 'object' && num(s.lat) != null && num(s.lng) != null).map(s => Object.assign(s, {k:['g', 'r', 'y'].includes(s.k) ? s.k : 'y', lat:+s.lat, lng:+s.lng,
     r7:(Array.isArray(s.r7) ? s.r7 : []).slice(0, 7).map(n => Math.max(0, +n || 0)), rep:(Array.isArray(s.rep) ? s.rep : []).map(String)}));
   if (b.pickup){ const p = b.pickup; if (!SEED.WASTE_TYPES.includes(p.type)) p.type = 'dry'; if (!['auto', 'truck'].includes(p.veh)) p.veh = 'auto'; if (!SEED.WHEN.includes(p.when)) p.when = 'now'; }
   b.notifs = (b.notifs || []).filter(n => n && n.id).map(n => Object.assign(n, {tk:String(n.tk || ''), bk:String(n.bk || ''), kind:['app', 'sms', 'call'].includes(n.kind) ? n.kind : 'app'}));
@@ -250,10 +363,14 @@ function cleanBoot(b){
 function applyBoot(b){
   b = cleanBoot(b);
   skew = b.serverNow ? b.serverNow - Date.now() : 0;
+  const wasRoute = st.user.routeId, wasVerified = st.user.verified;
   if (!profTimer) st.user = Object.assign({}, st.user, b.user);
+  else st.user = Object.assign({}, st.user, {verified:b.user.verified, routeId:b.user.routeId, home:b.user.home, verify:b.user.verify, street:b.user.street});
   st.prefs = Object.assign({}, SEED.DEFAULT_PREFS, b.user.prefs || {});
   Object.assign(st, {complaints:b.complaints || [], notifs:b.notifs || [], sales:b.sales || [], missed:b.missed || {count:0, mine:false, alertedAt:0},
-    spots:b.spots || [], mapReports:b.mapReports || [], route:b.route || null, pickup:b.pickup || null, sched:b.sched || st.sched});
+    spots:b.spots || [], mapReports:b.mapReports || [], route:b.route || null, pickup:b.pickup || null, sched:b.sched || st.sched,
+    rates:Array.isArray(b.rates) && b.rates.length ? b.rates : st.rates, ward:b.ward || st.ward});
+  if (wasRoute !== st.user.routeId || wasVerified !== st.user.verified){ dropMapViews(); pollTrack(true); }
   takeNotifs(st.notifs); booted = true; save();
 }
 async function refresh(){
@@ -262,14 +379,17 @@ async function refresh(){
   refreshing = true;
   try { applyBoot(await DATA.call('bootstrap')); softRender(); }
   catch (e){
-    if (e && (e.code === 'auth' || e.status === 401)){ st.logged = false; stopWatch(); save(); render(); }
+    if (e && (e.code === 'auth' || e.status === 401)){ signedOut(); }
     else console.warn('KasaTrace: could not refresh', e);
   }
   refreshing = false;
   if (again){ again = false; refreshSoon(); }
 }
+function signedOut(){ st.logged = false; trk = null; stopWatch(); save(); render(); }
 function refreshSoon(ms){ clearTimeout(rTimer); rTimer = setTimeout(refresh, ms == null ? 250 : ms); }
-function startWatch(){ stopWatch(); try { unwatch = DATA.api.watch(() => refreshSoon(300)); } catch (e) { unwatch = null; } }
+let tTimer = null;
+const pollTrackSoon = () => { clearTimeout(tTimer); tTimer = setTimeout(() => pollTrack(), 200); };
+function startWatch(){ stopWatch(); try { unwatch = DATA.api.watch(topic => { if (topic === 'fleet' || topic === 'route') pollTrackSoon(); else refreshSoon(300); }); } catch (e) { unwatch = null; } }
 function stopWatch(){ if (unwatch){ try { unwatch(); } catch (e) {} unwatch = null; } }
 /* Re-draw after new data, but never while someone is typing. */
 function softRender(){
@@ -282,12 +402,36 @@ document.addEventListener('focusout', () => { if (pendingRender) setTimeout(() =
 function saveProfileSoon(){
   clearTimeout(profTimer);
   profTimer = setTimeout(async () => {
-    try { const u = await DATA.call('saveProfile', {name:st.user.name, address:st.user.address, street:st.user.street}); profTimer = null; st.user = Object.assign({}, st.user, u); save(); }
-    catch (e){ profTimer = null; failToast(e); }
+    try {
+      const p = {name:st.user.name, address:st.user.address}; if (!st.user.verified) p.street = st.user.street;
+      const u = await DATA.call('saveProfile', p); profTimer = null; st.user = Object.assign({}, st.user, u); save();
+    } catch (e){ profTimer = null; failToast(e); }
   }, 700);
 }
+/* the area truck, every few seconds while it matters */
+let trkSig = '', trkBusy = false, lastTrk = 0;
+async function pollTrack(force){
+  if (!st.logged || trkBusy || staffShown() || (document.hidden && !force)) return;
+  trkBusy = true;
+  try {
+    trk = await DATA.call('track'); lastTrk = Date.now();
+    if (trk && !!trk.verified !== !!st.user.verified) refreshSoon(50);
+    liveUpdate();
+  } catch (e){ if (e && (e.status === 401 || e.code === 'auth')) signedOut(); }
+  trkBusy = false;
+}
+function liveUpdate(){
+  const I = trackInfo(), sig = sigOf(I);
+  if (sig !== trkSig){
+    trkSig = sig;
+    const h = $('#hero'); if (h) h.outerHTML = heroHtml(I);
+    const k = $('#k-card'); if (k) k.innerHTML = kCard(I);
+  }
+  fillMap('kasa'); fillMap('book');
+  const be = $('#bk-eta'); if (be) be.textContent = bookEta();
+}
 
-/* ---------- AI (Claude through the artifact), read-aloud and dictation ---------- */
+/* ---------- AI (Claude through the hosted page, or the KasaTrace server with an API key), read-aloud and dictation ---------- */
 let SAMPLE = null, IMG_OK = false, TTS = null, DICT = null, dictOn = false, dictTarget = null, dictBase = '', speakTok = 0;
 (async () => {
   const C = window.claude; if (!C || typeof C.use !== 'function') return;
@@ -338,7 +482,7 @@ function readScreen(){
   const scr = $('#screen'); if (!scr) return;
   const parts = [], read = new Set();
   $$('h2,h3,p,li,b,small,.big,.st,.lbl,.tag,.mtx,.msg.me', scr).forEach(el => {
-    if (el.closest('[data-noread],.sugg')) return;
+    if (el.closest('[data-noread],.sugg,.km')) return;
     for (let a = el.parentElement; a && a !== scr; a = a.parentElement) if (read.has(a)) return;
     if (el.querySelector('h2,h3,p,li,.mtx')) return;
     const s = el.textContent.replace(/\s+/g, ' ').trim();
@@ -371,13 +515,13 @@ async function askJSON(prompt, opts){
   const r = await SAMPLE(prompt, opts || {}); return parseJ(r && r.text);
 }
 function parseJ(s){ const m = String(s || '').match(/\{[\s\S]*\}/); if (!m) throw {code:'parse'}; return JSON.parse(m[0]); }
-async function shrink(file){
+async function shrink(file, max, q){
   try {
     const bmp = await createImageBitmap(file);
-    const k = Math.min(1, 1024 / Math.max(bmp.width, bmp.height));
+    const k = Math.min(1, (max || 1024) / Math.max(bmp.width, bmp.height));
     const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
     c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-    return await new Promise(r => c.toBlob(b => r(b || file), 'image/jpeg', 0.85));
+    return await new Promise(r => c.toBlob(b => r(b || file), 'image/jpeg', q || 0.85));
   } catch (e) { return file; }
 }
 function normAI(o){
@@ -397,8 +541,8 @@ async function aiPhoto(file){
 function clearBkFile(){ const b = U.bk; if (b.url){ try { URL.revokeObjectURL(b.url); } catch (e) {} } b.file = null; b.url = ''; }
 function normWeigh(o){
   o = o || {};
-  const num = v => { const n = Number(v); return isFinite(n) && n > 0 ? n : 0; };
-  let kg = num(o.est_kg), mn = num(o.min_kg), mx = num(o.max_kg);
+  const n = v => { const x = Number(v); return isFinite(x) && x > 0 ? x : 0; };
+  let kg = n(o.est_kg), mn = n(o.min_kg), mx = n(o.max_kg);
   if (!kg) kg = (mn && mx) ? (mn + mx) / 2 : 5;
   kg = Math.min(2000, Math.max(1, Math.round(kg)));
   mn = Math.min(kg, Math.max(1, Math.round(mn || kg * 0.8)));
@@ -446,24 +590,52 @@ async function cbSend(){
   } catch (e){ C.phase = 'form'; render(); failToast(e); }
 }
 
+/* ---------- where am I ---------- */
+function getLoc(){
+  return new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej({code:'na'});
+    navigator.geolocation.getCurrentPosition(p => res({lat:r6(p.coords.latitude), lng:r6(p.coords.longitude), acc:p.coords.accuracy}), e => rej(e), {enableHighAccuracy:true, timeout:15000, maximumAge:30000});
+  });
+}
+function locMsg(F){
+  if (F.locBusy) return spin() + ' ' + t('loc_getting');
+  if (F.locMsg === 'got') return ic('check') + ' ' + t('loc_got', {m:Math.max(1, Math.round(F.acc || 0))});
+  if (F.locMsg === 'pinned') return ic('check') + ' ' + t('loc_pinned');
+  if (F.locMsg === 'fail') return `<span class="errc">${ic('alert')} ${t('loc_fail')}</span>`;
+  return '';
+}
+async function locate(F, view){
+  if (F.locBusy) return;
+  F.locBusy = true; F.locMsg = ''; render();
+  try { const p = await getLoc(); F.lat = p.lat; F.lng = p.lng; F.acc = p.acc; F.locMsg = 'got'; if (F.errs) F.errs.place = false; delete MAPVIEW[view === 'verify' ? 'verify' : 'rgps']; delete FITKEY[view === 'verify' ? 'verify' : 'rgps']; }
+  catch (e){ F.locMsg = 'fail'; }
+  F.locBusy = false;
+  render();
+}
+
 /* ---------- chatbot ---------- */
 function appData(){
-  const r = routeInfo(), base = startOfDay(new Date()), week = [];
-  for (let i = 0; i < 7; i++){ const d = new Date(base); d.setDate(d.getDate() + i); week.push(fmtEN(d) + ': ' + (st.sched.dryDays.includes(d.getDay()) ? 'dry and wet waste' : 'wet waste')); }
+  const I = trackInfo(), base = startOfDay(new Date()), week = [];
+  for (let i = 0; i < 7; i++){ const d = new Date(base); d.setDate(d.getDate() + i); week.push(fmtEN(d) + ': ' + (isDry(d) ? 'dry and wet waste' : 'wet waste')); }
+  const live = {unverified:'the user has not verified their home yet, so live tracking is off (Settings > Verify my home)', pending:'the user sent an ID for verification; tracking starts once the ward office verifies it',
+    loading:'checking', none:'no vehicle is assigned to the user\'s area yet', not_started:'today\'s collection has not started yet', done:'today\'s collection is finished',
+    broken:'the area truck has broken down and the ward office is sending another one', wait:'collection is on; waiting for the truck\'s GPS position',
+    eta:'the truck is about ' + I.n + ' minutes from the user\'s home', near:'the truck is near the user\'s home now', passed:'the truck has passed the user\'s home', running:'collection is on'}[I.k];
   return {
     today:fmtEN(new Date()),
-    user:{name:st.user.name, street:st.user.street, address:st.user.address},
-    daily_pickup:{usual_time:'7:30 to 7:50 AM', vehicle:VEH, driver:DRIVER, dry_waste_days:'Tuesday and Friday', reminders:'sent 2 days before each dry-waste day', this_week:week,
-      live_status:r.run ? (r.p < HOME_P ? 'the auto is running, about ' + Math.ceil(r.eta) + ' minutes from the user\'s street' : 'the auto has passed the user\'s street') : (r.done ? 'today\'s route is finished' : 'not started yet today')},
+    user:{name:st.user.name, street:st.user.street, address:st.user.address, home_verified:!!st.user.verified},
+    daily_pickup:{usual_time:slotText(), vehicle:I.veh ? I.veh.vehicleNo : 'not known', driver:I.veh ? I.veh.driverName : '', route:st.route ? st.route.name : '',
+      dry_waste_days:(st.sched.dryDays || []).map(d => ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d]).join(' and '), reminders:'sent 2 days before each dry-waste day', this_week:week, live_status:live},
     notification_settings:st.prefs,
-    missed_pickup:{reports_from_street_today:st.missed.count, contractor_alerted:!!st.missed.alertedAt, rule:'3 reports from one street alert the contractor at once; if not fixed in 24 hours it goes to the ward officer'},
+    missed_pickup:{reports_from_street_today:st.missed.count, collection_team_alerted:!!st.missed.alertedAt, rule:'3 reports from one street alert the collection team at once; if not fixed in 24 hours it goes to the ward officer'},
     complaints:st.complaints.slice(0, 6).map(c => ({id:c.id, problem:S.en['cat_' + c.cat], place:placeName(c, true), status:S.en[stepKeys(c)[stepOf(c)]]})),
+    verification:'To see the area truck live, the citizen sends a photo of an ID or address proof (voter ID, driving licence, masked Aadhaar, ration card or a utility bill). The ward office checks it, pins the home on the map and assigns the street and route.',
     book_pickup:{how:'The citizen first chooses wet or dry waste (or garden waste, or old furniture and mattresses), then takes a photo of the waste. AI identifies the items, estimates the weight and suggests the vehicle, so nobody needs to weigh anything. Without a photo they can pick a size (small, medium or large). The driver weighs it at pickup and the final price follows the real weight.', price_rule:'Under 7 kg: Rs 20 for each kg short of 7 (5 kg costs Rs 40, 1 kg costs Rs 120). 7 kg or more: free.', vehicles:'auto tipper up to 300 kg; mini truck up to 1,000 kg for furniture', waste_types:'dry, wet, garden, old furniture and mattresses'},
-    sell_recyclables:{flow:'the citizen gives, the corporation collects, weighs and pays by UPI, then sells to recycling companies', sample_rates_rs_per_kg:Object.fromEntries(RC.map(x => [S.en['rc_' + x.k], x.rate]))},
-    map_places:spots().map(x => ({name:x.name.en, type:x.k === 'g' ? 'give waste here' : x.k === 'r' ? 'no dumping' : 'watched, many complaints', note:x.note.en, hours:x.hours ? x.hours.en : undefined})),
-    report_types:'garbage dumped in public; someone dumping (a house, shop, vehicle or unknown person, with photo or video proof seen only by officials); staff not doing their work; garbage auto did not come; something else',
+    sell_recyclables:{flow:'the citizen gives, the corporation collects, weighs and pays by UPI, then sells to recycling companies', rates_rs_per_kg:Object.fromEntries(rates().map(x => [S.en['rc_' + x.k] || x.k, x.rate]))},
+    map_places:spots().map(x => ({name:x.name.en, type:x.k === 'g' ? 'give waste here' : x.k === 'r' ? 'no dumping' : 'watched, many complaints', note:x.note ? x.note.en : '', hours:x.hours ? x.hours.en : undefined})),
+    report_types:'garbage dumped in public; someone dumping (a house, shop, vehicle or unknown person, with photo or video proof seen only by officials); staff not doing their work; garbage truck did not come; something else',
     rules:'Never dump on roads, footpaths, empty plots, lakes or drains. Repeat dumpers can be fined Rs 5,000 to 10,000.',
-    app_help:'Bottom tabs: Home, Report, Map, Daily Kasa, Help. Settings (gear icon): language English, Hindi or Kannada; text size; dark mode; read-aloud buttons. The A+ button makes text bigger. The speaker button reads the screen aloud. The microphone button lets you speak instead of typing.'
+    app_help:'Tabs: Home, Report, Map, Daily Kasa, Help. Settings (gear icon): verify my home, language English, Hindi or Kannada; text size; dark mode; read-aloud buttons. The A+ button makes text bigger. The speaker button reads the screen aloud. The microphone button lets you speak instead of typing. The Citizen/Staff switch at the top opens the version for ward office staff.'
   };
 }
 const sysPrompt = () => PR.chatSystem(st.lang, appData());
@@ -480,8 +652,9 @@ function offline(q){
   if (has('cost', 'price', 'charge', 'pay', '₹', 'कितन', 'शुल्क', 'पैस', 'ಎಷ್ಟು', 'ಶುಲ್ಕ', 'ಹಣ')) return ['fb_price', 'book'];
   if (has('sofa', 'furniture', 'mattress', 'bulky', 'सोफ़', 'सोफा', 'फ़र्नीचर', 'फर्नीचर', 'गद्द', 'ಸೋಫಾ', 'ಹಾಸಿಗೆ', 'ಪೀಠೋಪಕರಣ')) return ['fb_bulky', 'book'];
   if (has('sell', 'paper', 'plastic', 'recycl', 'बेच', 'अख़बार', 'अखबार', 'प्लास्टिक', 'ಮಾರ', 'ಪೇಪರ್', 'ಪ್ಲಾಸ್ಟಿಕ್', 'ಪತ್ರಿಕೆ')) return ['fb_sell', 'sell'];
+  if (has('verif', 'id ', 'aadhaar', 'voter', 'पुष्टि', 'आधार', 'ಪರಿಶೀಲ', 'ಆಧಾರ್')) return ['ver_lead', 'verify'];
   if (has('report', 'complain', 'dump', 'शिकायत', 'फेंक', 'ದೂರು', 'ಎಸೆ')) return ['fb_report', 'report'];
-  if (has('when', 'time', 'auto', 'schedule', 'come', 'कब', 'गाड़ी', 'गाडी', 'समय', 'ಯಾವಾಗ', 'ವಾಹನ', 'ಸಮಯ', 'ಬರು')) return ['fb_sched', 'kasa'];
+  if (has('when', 'time', 'auto', 'truck', 'schedule', 'come', 'कब', 'गाड़ी', 'गाडी', 'समय', 'ಯಾವಾಗ', 'ವಾಹನ', 'ಸಮಯ', 'ಬರು')) return ['fb_sched', 'kasa'];
   return ['fb_generic', 'callback'];
 }
 async function chatSend(text){
@@ -534,11 +707,12 @@ const autosize = el => { el.style.height = 'auto'; el.style.height = Math.min(13
 /* ---------- views ---------- */
 const cur = () => U.stack.length ? U.stack[U.stack.length - 1] : {v:U.tab};
 function brandRow(globe){ return `<div class="brandrow">${logo(42)}<span>KasaTrace</span><span class="sp"></span><button class="ibtn aa" data-act="size" aria-label="${esc(tt('text_size'))}">A<sup>+</sup></button>${globe ? `<button class="ibtn" data-act="lang-reset" aria-label="${esc(tt('language'))}">${ic('globe')}</button>` : ''}</div>`; }
+const staffLink = () => `<a class="card staff-link" href="#staff"><span class="ti">${ic('staff')}</span><span class="grow"><b>${t('staff_link_t')}</b><small>${t('staff_link_b')}</small></span>${ic('right')}</a>`;
 function vLang(){
-  return `<div class="welcome" id="screen">${brandRow(false)}${artSvg()}
+  return `<div class="welcome" id="screen"><div class="wcol">${brandRow(false)}${artSvg()}
 <h2 class="t">Choose your language<span class="alt">भाषा चुनें · ಭಾಷೆ ಆಯ್ಕೆಮಾಡಿ</span></h2>
 <div class="langs">${['en', 'hi', 'kn'].map(l => `<button class="lang" data-act="lang" data-v="${l}" lang="${l}">${NATIVE[l]}<small>${ENGN[l]}</small></button>`).join('')}</div>
-<p class="note">You can change this anytime in Settings.</p></div>`;
+<p class="note">You can change this anytime in Settings.</p>${staffLink()}</div></div>`;
 }
 function vLogin(){
   const G = U.login; let b;
@@ -547,45 +721,49 @@ function vLogin(){
 <button class="btn" data-act="login-send">${t('send_otp')}${ic('right')}</button>`;
   else if (G.step === 'otp') b = `<h2 class="t">${t('otp_title')}</h2><p class="sub">${t('otp_sent', {phone:fPhone(G.phone)})}</p>
 <input id="otp" class="field otp" inputmode="numeric" autocomplete="one-time-code" maxlength="4" data-bind="login.otp" value="${esc(G.otp)}" aria-label="${esc(tt('otp_title'))}">
-<p class="hint">${t('demo_code')}<button class="linkbtn" data-act="login-demo-code">${t('fill_code')}</button></p>${G.err ? `<p class="err">${esc(G.err)}</p>` : ''}
+<p class="hint">${t('demo_code')}<button class="linkbtn" data-act="login-fill-code">${t('fill_code')}</button></p>${G.err ? `<p class="err">${esc(G.err)}</p>` : ''}
 <button class="btn" data-act="login-verify">${t('verify')}</button><button class="btn ghost" data-act="login-back">${t('change_number')}</button>`;
   else b = `<h2 class="t">${t('profile_title')}</h2>
 <div><label class="lbl" for="pn">${t('name_label')}</label><input id="pn" class="field" data-bind="st.user.name" value="${esc(st.user.name)}" autocomplete="name"></div>
-<div><label class="lbl" for="pa">${t('address_label')}</label><textarea id="pa" class="field" rows="3" data-bind="st.user.address">${esc(st.user.address)}</textarea></div>
-<div><label class="lbl" for="ps">${t('street_label')}</label><input id="ps" class="field" data-bind="st.user.street" value="${esc(st.user.street)}"></div>
+<div><label class="lbl" for="pa">${t('address_label')}</label><textarea id="pa" class="field" rows="3" data-bind="st.user.address" autocomplete="street-address">${esc(st.user.address)}</textarea></div>
+${st.user.verified ? '' : `<div><label class="lbl" for="ps">${t('street_opt')}</label><input id="ps" class="field" data-bind="st.user.street" value="${esc(st.user.street)}"><p class="note mt">${t('profile_lead')}</p></div>`}
 <button class="btn" data-act="login-save">${t('continue')}${ic('right')}</button>`;
-  return `<div class="welcome" id="screen">${brandRow(true)}${b}<p class="note">${t('login_note')}</p></div>`;
+  return `<div class="welcome" id="screen"><div class="wcol">${brandRow(true)}${b}<p class="note">${t('login_note')}</p>${G.step === 'phone' ? staffLink() : ''}</div></div>`;
 }
 function topbar(c){
   const sub = U.stack.length > 0;
-  const titles = {home:'KasaTrace', report:tt('svc_report'), map:tt('map_title'), kasa:tt('tab_kasa'), help:tt('chat_title'), book:tt('svc_book'), sell:tt('svc_sell'), settings:tt('settings'), callback:tt('cb_title'), complaint:c.id || ''};
+  const titles = {home:tt('tab_home'), report:tt('svc_report'), map:tt('map_title'), kasa:tt('tab_kasa'), help:tt('chat_title'), book:tt('svc_book'), sell:tt('svc_sell'), settings:tt('settings'), callback:tt('cb_title'), verify:tt('ver_title'), complaint:c.id || ''};
   return `<header class="topbar">${sub ? `<button class="ibtn" data-act="back" aria-label="${esc(tt('back'))}">${ic('left')}</button>` : `<span class="tb-logo">${logo(32)}</span>`}<h1>${esc(titles[c.v] || 'KasaTrace')}</h1>
 <button class="ibtn aa" data-act="size" aria-label="${esc(tt('text_size'))}" title="${esc(tt('text_size'))}">A<sup>+</sup></button>
 ${canSpeak() ? `<button class="ibtn ${U.speaking ? 'on' : ''}" id="readbtn" data-act="read" aria-label="${esc(tt(U.speaking ? 'stop_reading' : 'read_screen'))}" title="${esc(tt('read_screen'))}">${ic(U.speaking ? 'stop' : 'speaker')}</button>` : ''}
 <button class="ibtn" data-act="notifs" aria-label="${esc(tt('notifications'))}" title="${esc(tt('notifications'))}">${ic('bell')}</button>
-${sub ? '' : `<button class="ibtn" data-act="open" data-v="settings" aria-label="${esc(tt('settings'))}" title="${esc(tt('settings'))}">${ic('gear')}</button>`}</header>`;
+${c.v === 'settings' ? '' : `<button class="ibtn" data-act="open" data-v="settings" aria-label="${esc(tt('settings'))}" title="${esc(tt('settings'))}">${ic('gear')}</button>`}</header>`;
 }
 function tabbar(){
   const T = [['home', 'home', 'tab_home'], ['report', 'flag', 'tab_report'], ['map', 'map', 'tab_map'], ['kasa', 'clock', 'tab_kasa'], ['help', 'chat', 'tab_help']];
   return `<nav class="tabbar" aria-label="Main">${T.map(([v, i, k]) => `<button class="tab ${U.tab === v ? 'on' : ''}" data-act="tab" data-v="${v}"${U.tab === v ? ' aria-current="page"' : ''}><span class="tab-ic">${ic(i)}</span><span>${t(k)}</span></button>`).join('')}</nav>`;
 }
 const tile = (v, i, k, d, cls) => `<button class="tile ${cls || ''}" data-act="open" data-v="${v}"><span class="ti">${ic(i)}</span><b>${t(k)}</b><small>${t(d)}</small></button>`;
-function heroBig(r){ if (r.run && r.near) return tt('here_now'); if (r.run && r.p < HOME_P) return tt('in_min', {n:Math.max(1, Math.ceil(r.eta))}); return tt('usual_slot'); }
-function heroSub(r){ if (r.run) return r.p <= HOME_P + 0.02 ? tt('route_live', {time:fSim(SIM0)}) : tt('passed'); if (r.done) return tt('route_done'); return tt('not_started'); }
 function vHome(){
-  const r = routeInfo();
-  return `<section class="hello"><h2 class="t">${t('greet', {name:firstName()})}</h2><p class="sub">${ic('pin')}${esc(st.user.street)}, ${t('area_short')}</p></section>
-<section class="hero"><span class="pill">${r.run ? '<i class="livedot"></i>' + t('live') : t('next_pickup')}</span><p class="hero-k">${t('today_wet')}</p><p class="big" id="hero-big">${esc(heroBig(r))}</p><p class="hero-s" id="hero-s">${esc(heroSub(r))}</p><button class="btn" data-act="tab" data-v="kasa">${ic('truck')}${t('track_live')}</button>${heroArt()}</section>
+  const fn = firstName();
+  return `<section class="hello"><h2 class="t">${fn ? t('greet', {name:fn}) : t('greet_plain')}</h2><p class="sub">${ic('pin')}${st.user.street ? esc(st.user.street) + ', ' : ''}${t('area_short')}</p></section>
+${heroHtml(trackInfo())}
+${!st.user.verified && (st.user.verify || {}).status === 'rejected' ? verifyBanner() : ''}
 ${missedCard(true)}
 <section><h3 class="sec">${t('services')}</h3><div class="tiles mt">${tile('report', 'flag', 'svc_report', 'svc_report_d')}${tile('map', 'map', 'svc_map', 'svc_map_d')}${tile('book', 'truck', 'svc_book', 'svc_book_d')}${tile('kasa', 'clock', 'tab_kasa', 'svc_kasa_d')}${tile('sell', 'recycle', 'svc_sell', 'svc_sell_d')}${tile('help', 'chat', 'ask_mitra', 'ask_mitra_d', 'ai')}</div></section>
-<section><div class="sec-row"><h3 class="sec">${t('my_complaints')}</h3><button class="linkbtn" data-act="open" data-v="track">${t('see_all')}</button></div><div class="col mt">${st.complaints.slice(0, 2).map(cRow).join('') || `<p class="sub">${t('no_complaints')}</p>`}</div></section>
-<p class="note">${t('sample_note')}</p>`;
+<section><div class="sec-row"><h3 class="sec">${t('my_complaints')}</h3><button class="linkbtn" data-act="open" data-v="track">${t('see_all')}</button></div><div class="col mt">${st.complaints.slice(0, 2).map(cRow).join('') || `<p class="sub">${t('no_complaints')}</p>`}</div></section>`;
+}
+function verifyBanner(){
+  const v = st.user.verify || {};
+  if (v.status === 'pending') return `<section class="card vban pend"><div class="row">${ic('clock')}<div class="grow"><b>${t('ver_pending_t')}</b><p class="sub">${t('ver_pending_b', {date:fDay(v.submittedAt || now())})}</p></div></div></section>`;
+  if (v.status === 'rejected') return `<section class="card vban no"><div class="row">${ic('alert')}<div class="grow"><b>${t('ver_no_t')}</b><p class="sub">${t('ver_no_b', {reason:v.reason || '-'})}</p></div></div><button class="btn amber" data-act="open" data-v="verify">${ic('shield')}${t('ver_again')}</button></section>`;
+  return `<section class="card vban"><div class="row">${ic('shield')}<div class="grow"><b>${t('ver_banner_t')}</b><p class="sub">${t('ver_banner_b')}</p></div></div><button class="btn" data-act="open" data-v="verify">${ic('shield')}${t('ver_btn')}</button></section>`;
 }
 function missedCard(home){
   const m = st.missed;
   if (m.alertedAt) return `<section class="card amberc"><div class="row">${ic('alert')}<div class="grow"><b>${t('st_alerted')}</b><p class="sub">${t('missed_alerted', {time:fTime(m.alertedAt)})}</p></div></div>${home ? `<button class="linkbtn" data-act="tab" data-v="map">${t('see_on_map')}</button>` : ''}</section>`;
-  if (!m.mine) return `<section class="card missed"><div class="row">${ic('truck')}<div class="grow"><b>${t('auto_missed_q')}</b><p class="sub">${t('missed_explain')}</p></div></div><button class="btn amber" data-act="missed">${t('missed_report')}</button></section>`;
-  return `<section class="card missed"><b>${t('missed_you')}</b><div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="3" aria-valuenow="${m.count}"><span style="width:${Math.min(100, m.count / 3 * 100)}%"></span></div><p class="sub">${t('missed_count', {n:m.count, street:st.user.street})}</p><button class="btn soft sm" data-act="missed-add">${ic('plus')}${t('missed_add')}</button></section>`;
+  if (!m.mine) return `<section class="card missed"><div class="row">${ic('truck')}<div class="grow"><b>${t('auto_missed_q')}</b><p class="sub">${t('missed_explain')}</p>${st.user.street ? '' : `<p class="sub mt">${t('missed_need_street')}</p>`}</div></div><button class="btn amber" data-act="${st.user.street ? 'missed' : 'open'}" data-v="settings">${t('missed_report')}</button></section>`;
+  return `<section class="card missed"><b>${t('missed_you')}</b><div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="3" aria-valuenow="${m.count}"><span style="width:${Math.min(100, m.count / 3 * 100)}%"></span></div><p class="sub">${t('missed_count', {n:m.count, street:st.user.street})}</p></section>`;
 }
 function cRow(c){ const s = stepOf(c); return `<button class="crow" data-act="open-c" data-id="${esc(c.id)}"><span class="crow-ic">${ic(CICON[c.cat] || 'flag')}</span><span class="grow"><b>${t('cat_' + c.cat)}</b><small>${esc(placeName(c))} · ${esc(fWhen(c.filedAt))}</small></span><span class="st s${s}">${t(stepKeys(c)[s])}</span></button>`; }
 const cbCard = () => `<section class="card"><b>${t('cant_solve')}</b><p class="sub">${t('cant_solve_d')}</p><button class="btn ghost sm" data-act="open" data-v="callback">${ic('phone')}${t('request_call')}</button></section>`;
@@ -611,9 +789,13 @@ function vReportNew(){
   const proof = R.url
     ? `<div class="preview">${R.video ? `<video src="${R.url}" controls playsinline></video>` : `<img src="${R.url}" alt="${esc(tt('proof_alt'))}">`}<button class="ibtn" data-act="rf-clear" aria-label="${esc(tt('remove_proof'))}">${ic('x')}</button></div>${aiBox()}`
     : `<label class="drop"><input type="file" accept="image/*,video/*" data-change="rf-file" aria-label="${esc(tt('add_proof'))}"><span class="oi">${ic('camera')}</span><span><b>${t('add_proof')}</b><small>${t('add_proof_d')}</small></span></label>`;
+  let where;
+  if (R.placeMode === 'home') where = `<p class="addr">${ic('pin')}<span>${esc(st.user.address || st.user.street || tt('legend_you'))}</span></p>`;
+  else if (R.placeMode === 'gps') where = `<div class="locrow"><button class="btn ghost sm" data-act="rf-loc">${ic('pin')}${t('use_my_loc')}</button><p class="sub" id="rf-locmsg">${locMsg(R)}</p></div><div class="mapbox kmap pick mt" data-map="rgps"></div>`;
+  else where = `<input class="field mt" data-bind="rf.place" value="${esc(R.place)}" placeholder="${esc(tt('landmark_ph'))}" aria-label="${esc(tt('landmark_ph'))}">`;
   return `<section><p class="lbl">1 · ${t('step_what')}</p><div class="col">${CATS.map(c => `<button class="opt ${R.cat === c.k ? 'on' : ''}" data-act="rf-cat" data-v="${c.k}" aria-pressed="${R.cat === c.k}"><span class="oi">${ic(c.icon)}</span><span><b>${t('cat_' + c.k)}</b><small>${t('cat_' + c.k + '_d')}</small></span></button>`).join('')}</div>${E.cat ? `<p class="err">${t('pick_category')}</p>` : ''}</section>
 <section><p class="lbl">2 · ${t('add_proof')}${R.cat === 'person' ? ' <span class="req">*</span>' : ''}</p>${proof}<p class="privacy">${ic('shield')}<span>${t('proof_private')}</span></p>${E.proof ? `<p class="err">${t('proof_needed')}</p>` : ''}</section>
-<section><p class="lbl">3 · ${t('where_label')}</p><div class="seg">${['home', 'other'].map(v => `<button class="${R.placeMode === v ? 'on' : ''}" data-act="rf-place" data-v="${v}" aria-pressed="${R.placeMode === v}">${t('loc_' + v)}</button>`).join('')}</div>${R.placeMode === 'home' ? `<p class="addr">${ic('pin')}<span>${esc(st.user.address)}</span></p>` : `<input class="field mt" data-bind="rf.place" value="${esc(R.place)}" placeholder="${esc(tt('landmark_ph'))}" aria-label="${esc(tt('landmark_ph'))}">`}${E.place ? `<p class="err">${t('place_needed')}</p>` : ''}</section>
+<section><p class="lbl">3 · ${t('where_label')}</p><div class="seg">${['home', 'gps', 'other'].map(v => `<button class="${R.placeMode === v ? 'on' : ''}" data-act="rf-place" data-v="${v}" aria-pressed="${R.placeMode === v}">${t(v === 'gps' ? 'loc_gps' : 'loc_' + v)}</button>`).join('')}</div>${where}${E.place ? `<p class="err">${t(R.placeMode === 'gps' ? 'loc_fail' : 'place_needed')}</p>` : ''}</section>
 ${whoSection(R)}
 <section><label class="lbl" for="rf-details">4 · ${t('details_label')}</label><div class="ta-wrap"><textarea id="rf-details" class="field" rows="4" data-bind="rf.details" placeholder="${esc(tt('details_ph'))}">${esc(R.details)}</textarea>${micBtn('rf-details')}</div></section>
 <label class="check"><input type="checkbox" data-change="rf-confirm"${R.confirm ? ' checked' : ''}><span>${t('confirm_true')}</span></label>${E.confirm ? `<p class="err">${t('confirm_needed')}</p>` : ''}
@@ -625,20 +807,22 @@ function vComplaint(id){
   const c = st.complaints.find(x => x.id === id);
   if (!c) return `<p class="sub">${t('no_complaints')}</p>`;
   const s = stepOf(c), ks = stepKeys(c), ts = stepTimes(c), cd = checkDays(c);
+  const who = c.assigneeName ? t('handled_by', {name:c.assigneeName}) : t(c.cat === 'missed' ? 'contractor_line' : 'officer_line');
   return `<section class="card"><div class="sec-row"><span class="st s${s}">${t(ks[s])}</span><span class="note">${esc(c.id)}</span></div><h2 class="t">${t('cat_' + c.cat)}</h2><p class="addr">${ic('pin')}<span>${esc(placeName(c))}</span></p>${c.detailsKey ? `<p>${t(c.detailsKey, c.detailsV || {})}</p>` : c.details ? `<p>${esc(c.details)}</p>` : ''}${c.whoId ? `<p class="sub">${t('who_label_short')}: ${esc(c.whoId)}</p>` : ''}${c.proof ? `<p class="sub">${ic('camera')} ${t(c.proof === 'video' ? 'video_attached' : 'photo_attached')} · ${t('officials_only')}</p>` : ''}${c.ai && c.ai.summary ? `<div class="ai"><h4>${ic('spark')}${t('ai_check_title')}</h4><p>${esc(c.ai.summary)}</p></div>` : ''}<p class="note">${t('filed_on')}: ${esc(fWhen(c.filedAt))}</p></section>
-<section class="card"><h3 class="sec">${t('progress_title')}</h3><ol class="tl">${ks.map((k, i) => `<li class="${i < s || (i === 3 && s === 3) ? 'done' : i === s ? 'now' : ''}"><b>${t(k)}</b><small>${i <= s ? (ts[i] ? esc(fWhen(ts[i])) : '') : t('waiting')}</small>${i === 1 && s >= 1 ? `<small>${t(c.cat === 'missed' ? 'contractor_line' : 'officer_line')}</small>` : ''}</li>`).join('')}${s === 3 ? `<li class="${cd >= 7 ? 'done' : 'now'}"><b>${t('st_check')}</b><small>${t('check_line', {n:Math.min(7, cd)})}</small></li>` : ''}</ol>${!c.demo && s < 3 ? `<p class="note">${t('demo_speed')}</p>` : ''}</section>`;
+<section class="card"><h3 class="sec">${t('progress_title')}</h3><ol class="tl">${ks.map((k, i) => `<li class="${i < s || (i === 3 && s === 3) ? 'done' : i === s ? 'now' : ''}"><b>${t(k)}</b><small>${i <= s ? (ts[i] ? esc(fWhen(ts[i])) : '') : t('waiting')}</small>${i === 1 && s >= 1 ? `<small>${who}</small>` : ''}</li>`).join('')}${s === 3 ? `<li class="${cd >= 7 ? 'done' : 'now'}"><b>${t('st_check')}</b><small>${t('check_line', {n:Math.min(7, cd)})}</small></li>` : ''}</ol>${s < 3 ? `<p class="note">${t('demo_speed')}</p>` : ''}</section>`;
 }
-function spotLine(s){ return s.k === 'g' ? L(s.hours) : tt('reports_7d', {n:sum(s.r7)}); }
+function spotLine(s){ return s.k === 'g' ? L(s.hours) : tt('reports_7d', {n:sum(s.r7 || [])}); }
 function vMap(){
   const F = U.mapFilter, fl = [['all', 'filter_all'], ['g', 'legend_green'], ['r', 'legend_red'], ['y', 'legend_yellow']];
   return `<div class="chips filt">${fl.map(([k, key]) => `<button class="chip ${F === k ? 'on' : ''}" data-act="filter" data-v="${k}" aria-pressed="${F === k}">${k === 'all' ? '' : `<span class="dot ${k}"></span>`}${t(key)}</button>`).join('')}</div>
-<div class="mapbox">${mapSvg({pins:true, filter:F, amber:!!st.missed.alertedAt})}</div>
-<div class="legend"><span><i class="dot g"></i>${t('legend_green')}</span><span><i class="dot r"></i>${t('legend_red')}</span><span><i class="dot y"></i>${t('legend_yellow')}</span><span><i class="dot you"></i>${t('legend_you')}</span>${(st.mapReports || []).length ? `<span><i class="dot rep"></i>${t('legend_reports')}</span>` : ''}</div>
+<div class="mapbox kmap tall" data-map="map"></div>
+<div class="legend"><span><i class="dot g"></i>${t('legend_green')}</span><span><i class="dot r"></i>${t('legend_red')}</span><span><i class="dot y"></i>${t('legend_yellow')}</span>${st.user.home ? `<span><i class="dot you"></i>${t('legend_you')}</span>` : ''}${(st.mapReports || []).length ? `<span><i class="dot rep"></i>${t('legend_reports')}</span>` : ''}</div>
 <p class="note">${t('map_note')}</p>
 <section class="card caution"><b>${ic('alert')}${t('caution_title')}</b><p class="sub">${t('caution_body')}</p></section>
-<section><h3 class="sec">${t('places_title')}</h3><div class="col mt">${spots().filter(s => F === 'all' || s.k === F).map(s => `<button class="place" data-act="spot" data-id="${s.id}"><span class="dot ${s.k}"></span><span class="grow"><b>${esc(L(s.name))}</b><small>${esc(spotLine(s))}</small></span>${ic('right')}</button>`).join('')}</div></section>`;
+<section><h3 class="sec">${t('places_title')}</h3><div class="col mt">${spots().filter(s => F === 'all' || s.k === F).map(s => `<button class="place" data-act="spot" data-id="${esc(s.id)}"><span class="dot ${s.k}"></span><span class="grow"><b>${esc(L(s.name))}</b><small>${esc(spotLine(s))}</small></span>${ic('right')}</button>`).join('')}</div></section>`;
 }
 function bars(r7, k){
+  r7 = r7 || [0, 0, 0, 0, 0, 0, 0];
   const mx = Math.max(1, ...r7), d0 = startOfDay(new Date());
   return `<div class="bars ${k}" role="img" aria-label="${esc(tt('reports_7d', {n:sum(r7)}))}">${r7.map(v => `<span style="height:${Math.max(5, v / mx * 100)}%" data-v="${v}"></span>`).join('')}</div><div class="bars-l">${r7.map((v, i) => { const d = new Date(d0); d.setDate(d.getDate() - 6 + i); return `<span>${esc(fDow(d))}</span>`; }).join('')}</div>`;
 }
@@ -652,8 +836,8 @@ function sheetSpot(id){
   const s = spots().find(x => x.id === id); if (!s) return '';
   const KIND = {g:'legend_green', r:'legend_red', y:'legend_yellow'};
   let body = `<p>${esc(L(s.note))}</p>`;
-  if (s.k === 'g') body += `<dl class="facts"><dt>${t('open_hours')}</dt><dd>${esc(L(s.hours))}</dd><dt>${t('accepts')}</dt><dd>${esc(L(s.accepts))}</dd></dl><button class="btn soft" data-act="open" data-v="book">${ic('truck')}${t('svc_book')}</button>`;
-  else body += `<div><p class="lbl">${t('reports_7d', {n:sum(s.r7)})}</p>${bars(s.r7, s.k)}</div><div id="spot-ai">${spotAIBox(s)}</div><button class="btn" data-act="spot-ai" data-id="${s.id}">${ic('spark')}${t('analyze_ai')}</button><button class="btn ghost" data-act="spot-report" data-id="${s.id}">${ic('flag')}${t('report_here')}</button>`;
+  if (s.k === 'g') body += `<dl class="facts">${s.hours ? `<dt>${t('open_hours')}</dt><dd>${esc(L(s.hours))}</dd>` : ''}${s.accepts ? `<dt>${t('accepts')}</dt><dd>${esc(L(s.accepts))}</dd>` : ''}</dl><button class="btn soft" data-act="open" data-v="book">${ic('truck')}${t('svc_book')}</button>`;
+  else body += `<div><p class="lbl">${t('reports_7d', {n:sum(s.r7 || [])})}</p>${bars(s.r7, s.k)}</div><div id="spot-ai">${spotAIBox(s)}</div>${(s.rep || []).length ? `<button class="btn" data-act="spot-ai" data-id="${esc(s.id)}">${ic('spark')}${t('analyze_ai')}</button>` : ''}<button class="btn ghost" data-act="spot-report" data-id="${esc(s.id)}">${ic('flag')}${t('report_here')}</button>`;
   return `<div class="grab"></div><div class="sh-head"><span class="dot lg ${s.k}"></span><div class="grow"><h3>${esc(L(s.name))}</h3><span class="kind ${s.k}">${t(KIND[s.k])}</span></div><button class="ibtn" data-act="close" aria-label="${esc(tt('close'))}">${ic('x')}</button></div>${body}`;
 }
 function sheetReport(id){
@@ -669,52 +853,50 @@ function sheetNotifs(){
   const list = st.notifs.slice().sort((a, b) => b.at - a.at).map(n => { const [a, b] = nText(n); return `<li class="nt ${n.read ? '' : 'unread'}"><span class="tic">${ic(n.kind === 'sms' ? 'chat' : (n.icon || 'bell'))}</span><div><b>${esc(a)}</b><span>${esc(b)}</span><small>${esc(fWhen(n.at))}${n.kind === 'sms' ? ' · SMS' : ''}</small></div></li>`; }).join('');
   return `<div class="grab"></div><div class="sec-row"><h3 class="sh-t">${t('notifications')}</h3><button class="ibtn" data-act="close" aria-label="${esc(tt('close'))}">${ic('x')}</button></div><ul class="ntl">${list || `<li class="sub">${t('no_notifs')}</li>`}</ul>`;
 }
-function kStatus(r){
-  if (!r.started) return `<b>${t('route_not_started')}</b><span>${t('usual_time', {time:tt('usual_slot')})}</span>`;
-  if (r.done || r.p >= 1) return `<b>${t('route_done')}</b><span>${t('route_done_d')}</span>`;
-  const line = r.near ? t('at_your_street') : r.p < HOME_P ? t('eta_you', {n:Math.max(1, Math.ceil(r.eta))}) : t('passed');
-  return `<b><i class="livedot"></i>${t('route_live', {time:fSim(SIM0)})}</b><span>${line}</span>`;
-}
-function kStops(r){
-  return STOPS().map((s, i, a) => {
-    const nx = a[i + 1];
-    const now = r.run && r.p >= s.p && (!nx || r.p < nx.p);
-    const done = r.started && !now && r.p >= s.p;
-    return `<li class="${now ? 'now' : done ? 'done' : ''}${s.you ? ' you' : ''}"><b>${t(s.k)}${s.you ? ' · ' + t('your_street') : ''}</b><small>${esc(fSim(SIM0 + s.p * SIMN))}</small></li>`;
-  }).join('');
-}
 function weekRows(){
   const base = startOfDay(new Date()); let h = '';
   for (let i = 0; i < 7; i++){
     const d = new Date(base); d.setDate(d.getDate() + i);
-    const dry = st.sched.dryDays.includes(d.getDay()), rem = new Date(d); rem.setDate(rem.getDate() - 2);
-    h += `<div class="wk${i === 0 ? ' today' : ''}"><div class="wk-d"><b>${esc(fDow(d))}</b><small>${esc(fDM(d))}</small></div><div class="grow"><b>${t(dry ? 'sched_dry' : 'sched_wet')}</b><small>${t('usual_slot')}</small></div>${dry ? `<span class="st s3">${ic('bell')}${i >= 2 ? t('rem_on', {date:fDM(rem)}) : t('rem_sent')}</span>` : ''}</div>`;
+    const dry = isDry(d), rem = new Date(d); rem.setDate(rem.getDate() - 2);
+    h += `<div class="wk${i === 0 ? ' today' : ''}"><div class="wk-d"><b>${esc(fDow(d))}</b><small>${esc(fDM(d))}</small></div><div class="grow"><b>${t(dry ? 'sched_dry' : 'sched_wet')}</b><small>${esc(slotText())}</small></div>${dry ? `<span class="st s3">${ic('bell')}${i >= 2 ? t('rem_on', {date:fDM(rem)}) : t('rem_sent')}</span>` : ''}</div>`;
   }
   return h;
 }
 function swRow(k, on, a, v, sk){ return `<div class="sw"><div class="grow"><b>${t(k)}</b>${sk ? `<small>${t(sk)}</small>` : ''}</div><button class="tog ${on ? 'on' : ''}" role="switch" aria-checked="${on ? 'true' : 'false'}" aria-label="${esc(tt(k))}" data-act="${a}"${v ? ` data-v="${v}"` : ''}></button></div>`; }
+function routeStreets(){
+  const R = st.route; if (!R || !(R.streets || []).length) return '';
+  const mine = SEED.norm(st.user.street);
+  return `<section class="card"><h3 class="sec">${t('stops_title')}</h3><div class="chips mt">${R.streets.map(s => `<span class="chip ro${SEED.norm(s) === mine ? ' on' : ''}">${SEED.norm(s) === mine ? ic('home') : ''}${esc(s)}${SEED.norm(s) === mine ? ' · ' + t('your_street') : ''}</span>`).join('')}</div></section>`;
+}
 function vKasa(){
-  const r = routeInfo();
-  return `<section class="card"><div class="kh"><span class="kh-ic">${ic('truck')}</span><div class="grow"><b>${t('your_route', {street:st.user.street})}</b><p class="sub">${t('vehicle_line', {veh:VEH, driver:DRIVER})}</p></div></div><div class="kstat ${r.run ? 'live' : ''}" id="k-status">${kStatus(r)}</div></section>
-<div class="mapbox">${mapSvg({route:true, amber:!!st.missed.alertedAt})}</div>
-${r.run ? '' : `<button class="btn" data-act="route-start">${ic('truck')}${t(r.done ? 'restart_demo' : 'start_demo')}</button>`}
-<section class="card"><h3 class="sec">${t('stops_title')}</h3><ol class="tl" id="k-stops">${kStops(r)}</ol></section>
+  const I = trackInfo();
+  const top = st.user.verified
+    ? `<section class="card" id="k-card">${kCard(I)}</section><div class="mapbox kmap" data-map="kasa"></div>${routeStreets()}`
+    : verifyBanner();
+  return `${top}
 ${missedCard(false)}
 <section class="card"><h3 class="sec">${t('schedule')}</h3><div>${weekRows()}</div><p class="note">${t('sched_note')}</p></section>
-<section class="card"><h3 class="sec">${t('notify_title')}</h3><div>${swRow('n_two_days', st.prefs.two, 'pref', 'two')}${swRow('n_start', st.prefs.start, 'pref', 'start')}${swRow('n_5min', st.prefs.five, 'pref', 'five')}</div><p class="lbl">${t('via')}</p><div class="seg">${['app', 'sms', 'call'].map(v => `<button class="${st.prefs.via === v ? 'on' : ''}" data-act="via" data-v="${v}" aria-pressed="${st.prefs.via === v}">${t('via_' + v)}</button>`).join('')}</div><button class="btn ghost" data-act="test-alert">${ic('bell')}${t('test_alert')}</button><p class="note">${t('n_sim_note')}</p></section>`;
+<section class="card"><h3 class="sec">${t('notify_title')}</h3><div>${swRow('n_two_days', st.prefs.two, 'pref', 'two')}${swRow('n_start', st.prefs.start, 'pref', 'start')}${swRow('n_5min', st.prefs.five, 'pref', 'five')}</div><p class="lbl">${t('via')}</p><div class="seg">${['app', 'sms', 'call'].map(v => `<button class="${st.prefs.via === v ? 'on' : ''}" data-act="via" data-v="${v}" aria-pressed="${st.prefs.via === v}">${t('via_' + v)}</button>`).join('')}</div><p class="note">${t('n_sim_note')}</p></section>`;
 }
-function bkFacts(b){ return `<dl class="facts"><dt>${t('waste_type')}</dt><dd>${t('wt_' + b.type)} · ${t('bk_about_kg', {n:b.kg})}</dd><dt>${t('price')}</dt><dd>${b.price ? inr(b.price) : t('free')}</dd><dt>${t('pickup_from')}</dt><dd>${esc(b.addr)}</dd></dl>`; }
+function bkFacts(b){ return `<dl class="facts"><dt>${t('waste_type')}</dt><dd>${t('wt_' + b.type)} · ${t('bk_about_kg', {n:b.kg})}</dd><dt>${t('price')}</dt><dd>${b.price ? inr(b.price) : t('free')}</dd>${b.addr ? `<dt>${t('pickup_from')}</dt><dd>${esc(b.addr)}</dd>` : ''}</dl>`; }
 /* A booking as the tracker shows it: the backend record, with the driver's weight once known. */
 function bkTrack(p){
   const kg = p.finalKg != null ? p.finalKg : (p.est ? p.est.kg : 0), price = p.finalPrice != null ? p.finalPrice : p.price;
-  return {phase:p.status, when:p.when, veh:p.veh, otp:p.otp, type:p.type, kg, price, addr:p.addr, driver:p.driver || SEED.DRIVERS[p.veh] || SEED.DRIVERS.auto};
+  return {phase:p.status, when:p.when, veh:p.veh, otp:p.otp, type:p.type, kg, price, addr:p.addr, driver:p.driver || null};
 }
 const curPickup = () => { const p = st.pickup; return p && p.status !== 'cancelled' && p.id !== st.bkSeen ? p : null; };
+function bookEta(){
+  const p = trk && trk.pickup, home = (p && p.home) || (st.pickup && st.pickup.home) || st.user.home;
+  if (!p || !p.pos || !home || p.status !== 'onway') return '';
+  const n = Math.max(1, Math.ceil(SEED.dist([p.pos.lat, p.pos.lng], home) / (18000 / 60)));
+  return tt('bk_away', {n});
+}
 function vBookTrack(){
   const b = bkTrack(curPickup()), dv = b.driver;
-  if (b.phase === 'scheduled') return `<section class="card done-card"><div class="done-ic">${ic('check')}</div><h2 class="t">${t('bk_sched_t')}</h2><p>${t('bk_sched_b', {slot:tt('when_' + b.when)})}</p></section><section class="card">${bkFacts(b)}${b.price ? `<p class="note">${t('pay_note', {amt:inr(b.price)})}</p>` : ''}</section><button class="btn" data-act="bk-new">${t('book_again')}</button>`;
-  const head = {finding:t('finding'), onway:t('on_way', {name:dv.name}), arrived:t('arrived'), done:t('picked')}[b.phase];
-  return `<section class="card"><div class="sec-row"><h3 class="sec">${head}</h3>${b.phase === 'finding' ? spin() : ''}</div>${b.phase === 'onway' ? `<p class="eta" id="bk-eta">${t('eta_min', {n:Math.max(1, Math.ceil((1 - bkP()) * 12))})}</p>` : ''}<div class="mapbox">${mapSvg({book:true})}</div>${b.phase !== 'finding' ? `<div class="driver"><span class="dav">${ic('user')}</span><div class="grow"><b>${esc(dv.name)}</b><small>${t('veh_' + b.veh)} · ${esc(dv.vehicleNo)}</small></div></div><p class="sub">${t('driver_phone')}: ${esc(dv.phone)} (${t('demo')})</p>` : ''}${b.phase === 'arrived' ? `<div class="otpbox">${t('share_otp')}<b>${esc(b.otp)}</b></div><button class="btn" data-act="bk-handover">${ic('check')}${t('handed_over')}</button>` : ''}${b.phase === 'done' ? `<div class="done-ic">${ic('check')}</div>` : ''}</section>
+  if (b.phase === 'scheduled') return `<section class="card done-card"><div class="done-ic">${ic('check')}</div><h2 class="t">${t('bk_sched_t')}</h2><p>${t('bk_sched_b', {slot:tt('when_' + b.when)})}</p></section><section class="card">${bkFacts(b)}${b.price ? `<p class="note">${t('pay_note', {amt:inr(b.price)})}</p>` : ''}</section><button class="btn ghost" data-act="bk-cancel">${t('cancel')}</button>`;
+  const head = {finding:t('finding'), onway:t('on_way', {name:dv && dv.name ? dv.name : (dv && dv.vehicleNo) || ''}), arrived:t('arrived'), done:t('picked')}[b.phase] || '';
+  const showMap = b.phase === 'onway' || b.phase === 'arrived';
+  return `<section class="card"><div class="sec-row"><h3 class="sec">${head}</h3>${b.phase === 'finding' ? spin() : ''}</div>${b.phase === 'onway' ? `<p class="eta" id="bk-eta">${esc(bookEta())}</p>` : ''}${showMap ? `<div class="mapbox kmap" data-map="book"></div>` : ''}${dv && b.phase !== 'finding' ? `<div class="driver"><span class="dav">${ic(dv.name ? 'user' : 'truck')}</span><div class="grow"><b>${dv.name ? esc(dv.name) : t('veh_' + (dv.kind || b.veh))}</b><small>${dv.name ? t('veh_' + (dv.kind || b.veh)) + ' · ' : ''}${esc(dv.vehicleNo)}</small></div>${dv.phone ? `<a class="ibtn callb" href="tel:+91${esc(dv.phone)}" aria-label="${esc(tt('call_driver'))}" title="${esc(tt('call_driver'))}">${ic('phone')}</a>` : ''}</div>` : ''}${b.phase === 'arrived' ? `<div class="otpbox">${t('share_otp')}<b>${esc(b.otp)}</b></div><button class="btn" data-act="bk-handover">${ic('check')}${t('handed_over')}</button>` : ''}${b.phase === 'done' ? `<div class="done-ic">${ic('check')}</div>` : ''}</section>
 <section class="card">${bkFacts(b)}${b.price && b.phase !== 'done' ? `<p class="note">${t('pay_note', {amt:inr(b.price)})}</p>` : ''}</section>
 ${b.phase === 'done' ? `<button class="btn" data-act="bk-new">${t('book_again')}</button>` : `<button class="btn ghost" data-act="bk-cancel">${t('cancel')}</button>`}`;
 }
@@ -738,40 +920,65 @@ function vBook(){
   const estHtml = !e ? '' : `<section class="card"><h4 class="aih">${e.src === 'ai' ? ic('spark') + t('bk_ai_t') : ic('box') + t('bk_size_est')}</h4><div><p class="lbl0">${t('bk_est_w')}</p><p class="est-big">${t('bk_about_kg', {n:e.kg})}</p><p class="sub">${t('bk_range', {a:e.min, b:e.max})}</p></div>${e.items.length ? `<div><p class="lbl0">${t('bk_detected')}</p><div class="tags">${e.items.map(x => `<span class="tag">${esc(x)}</span>`).join('')}</div></div>` : ''}${e.note ? `<p class="sub">${esc(e.note)}</p>` : ''}${hint}</section>
 <div class="price ${p ? '' : 'free'}"><div class="price-top"><span>${t('price')}</span><b>${p ? inr(p) : t('free')}</b></div>${p ? `<p class="calc">${t('price_calc', {short:7 - e.kg, amt:inr(p)})}</p><p class="tip">${t('price_tip', {n:7 - e.kg})}</p>` : ''}<p>${t('price_rule')}</p><p class="note">${t('bk_weigh_note')}</p></div>
 <section><p class="lbl">${t('vehicle')}</p><div class="col">${['auto', 'truck'].map(v => `<button class="opt ${b.veh === v ? 'on' : ''}" data-act="bk-veh" data-v="${v}" aria-pressed="${b.veh === v}"><span class="oi">${ic(v === 'auto' ? 'truck' : 'box')}</span><span><b>${t('veh_' + v)}${b.aiVeh === v ? `<span class="aibadge">${ic('spark')}${t('bk_vehicle_ai')}</span>` : ''}</b><small>${t('veh_' + v + '_d')}</small></span></button>`).join('')}</div></section>`;
+  const where = st.user.home ? `<p class="addr">${ic('shield')}<span>${t('bk_loc_home')}</span></p>`
+    : b.lat != null ? `<p class="addr">${ic('check')}<span>${t('bk_loc_ok')}</span></p>`
+    : `<button class="btn ghost sm" data-act="bk-loc">${b.locBusy ? spin() + t('loc_getting') : ic('pin') + t('bk_loc_add')}</button>${b.locErr ? `<p class="err">${t('loc_fail')}</p>` : ''}`;
   return `${kind}
 ${b.type ? `<section><p class="lbl">2 · ${t('bk_photo_t')}</p>${photo}${mid}</section>${estHtml}` : `<p class="note">${t('bk_kind_first')}</p>`}
 <section><p class="lbl">${t('when')}</p><div class="chips">${['now', 'eve', 'tmr'].map(w => `<button class="chip ${b.when === w ? 'on' : ''}" data-act="bk-when" data-v="${w}">${t('when_' + w)}</button>`).join('')}</div></section>
-<section><label class="lbl" for="bk-addr">${t('pickup_from')}</label><textarea id="bk-addr" class="field" rows="2" data-bind="bk.addr">${esc(b.addr)}</textarea></section>
+<section><label class="lbl" for="bk-addr">${t('pickup_from')}</label><textarea id="bk-addr" class="field" rows="2" data-bind="bk.addr">${esc(b.addr)}</textarea><div class="mt">${where}</div></section>
 ${b.type && !e ? `<p class="note">${t('bk_need_photo')}</p>` : ''}<button class="btn" data-act="bk-confirm"${e && b.type && !b.busy ? '' : ' disabled'}>${ic('check')}${t('confirm_booking')}${e ? ' · ' + (p ? inr(p) : t('free')) : ''}</button>`;
 }
 function sellSlots(){ const a = []; for (let i = 1; i <= 3; i++){ const d = startOfDay(new Date()); d.setDate(d.getDate() + i); d.setHours(9, 0, 0, 0); a.push(d.getTime()); } return a; }
 function vSell(){
-  const s = U.sell;
+  const s = U.sell, RC = rates(), q = k => s.q[k] || 0;
   if (s.done) return `<section class="card done-card"><div class="done-ic">${ic('check')}</div><h2 class="t">${t('sell_done')}</h2><p>${t('sell_done_l', {date:fDay(s.done.slot), time:tt('slot_time')})}</p><p class="amt">${inr(s.done.amt)}</p><p class="sub">${t('total_kg', {n:s.done.kg})} · ${t('sell_done_d')}</p><button class="btn" data-act="sell-new">${t('done')}</button></section>`;
-  const kg = sum(RC.map(r => s.q[r.k])), amt = sum(RC.map(r => s.q[r.k] * r.rate)), sold = sum(st.sales.map(x => x.finalKg != null ? x.finalKg : x.kg));
+  const kg = sum(RC.map(r => q(r.k))), amt = sum(RC.map(r => q(r.k) * r.rate)), sold = sum(st.sales.filter(x => x.status === 'paid').map(x => x.finalKg != null ? x.finalKg : x.kg));
   return `<section class="card"><div class="flow"><div><span class="fi">${ic('user')}</span>${t('how_1')}</div>${ic('right')}<div><span class="fi">${ic('truck')}</span>${t('how_2')}</div>${ic('right')}<div><span class="fi">${ic('recycle')}</span>${t('how_3')}</div></div><p class="sub">${t('sell_lead')}</p></section>
-<section class="card"><div class="sec-row"><h3 class="sec">${t('rates_title')}</h3><span class="note">${t('sample_rates')}</span></div><div>${RC.map(r => `<div class="rc"><div class="grow"><b>${t('rc_' + r.k)}</b><small>${inr(r.rate)}${t('per_kg')}</small></div><div class="ms"><button data-act="sell-q" data-k="${r.k}" data-v="-1" aria-label="${esc(tt('less'))}">${ic('minus')}</button><span>${s.q[r.k]} ${t('kg')}</span><button data-act="sell-q" data-k="${r.k}" data-v="1" aria-label="${esc(tt('more'))}">${ic('plus')}</button></div></div>`).join('')}</div></section>
+<section class="card"><div class="sec-row"><h3 class="sec">${t('rates_title')}</h3><span class="note">${t('sample_rates')}</span></div><div>${RC.map(r => `<div class="rc"><div class="grow"><b>${t('rc_' + r.k)}</b><small>${inr(r.rate)}${t('per_kg')}</small></div><div class="ms"><button data-act="sell-q" data-k="${esc(r.k)}" data-v="-1" aria-label="${esc(tt('less'))}">${ic('minus')}</button><span>${q(r.k)} ${t('kg')}</span><button data-act="sell-q" data-k="${esc(r.k)}" data-v="1" aria-label="${esc(tt('more'))}">${ic('plus')}</button></div></div>`).join('')}</div></section>
 <div class="est"><div><span>${t('you_get')}</span><small>${t('total_kg', {n:kg})}</small></div><b>${inr(amt)}</b></div>
 <section><p class="lbl">${t('sell_slot')}</p><div class="chips">${sellSlots().map((ts, i) => `<button class="chip ${s.slot === i ? 'on' : ''}" data-act="sell-slot" data-v="${i}">${esc(fDay(ts))}, ${t('slot_time')}</button>`).join('')}</div></section>
 <button class="btn" data-act="sell-confirm"${kg && !s.busy ? '' : ' disabled'}>${ic('check')}${t('schedule_pickup')}</button>${kg ? '' : `<p class="note">${t('add_items')}</p>`}
-<section class="card"><h3 class="sec">${t('past_sales')}</h3><div>${st.sales.map(x => `<div class="sale"><span>${esc(fDM(x.slot || x.at))} · ${x.kg} ${t('kg')}</span><b>${inr(x.finalAmt != null ? x.finalAmt : x.amt)} · ${t(x.status === 'paid' || x.paid ? 'paid' : 'booked')}</b></div>`).join('')}</div><p class="note">${t('diverted', {n:sold})}</p></section>`;
+${st.sales.length ? `<section class="card"><h3 class="sec">${t('past_sales')}</h3><div>${st.sales.map(x => `<div class="sale"><span>${esc(fDM(x.slot || x.createdAt))} · ${x.finalKg != null ? x.finalKg : x.kg} ${t('kg')}</span><b>${inr(x.finalAmt != null ? x.finalAmt : x.amt)} · ${t(x.status === 'paid' ? 'paid' : 'booked')}</b></div>`).join('')}</div><p class="note">${t('diverted', {n:sold})}</p></section>` : ''}`;
+}
+function verRow(){
+  const v = st.user.verify || {status:'none'};
+  const s = st.user.verified ? t('ver_ok_t') : v.status === 'pending' ? t('ver_pending_t') : v.status === 'rejected' ? t('ver_no_t') : t('ver_none');
+  return `<button class="place" data-act="open" data-v="verify"><span class="ti sm${st.user.verified ? '' : ' warn'}">${ic(st.user.verified ? 'shield' : 'alert')}</span><span class="grow"><b>${t('ver_status')}</b><small>${s}</small></span>${ic('right')}</button>`;
 }
 function vSettings(){
-  return `<section class="card"><h3 class="sec">${t('profile')}</h3><div><label class="lbl" for="s-name">${t('name_label')}</label><input id="s-name" class="field" data-bind="st.user.name" value="${esc(st.user.name)}"></div><div><label class="lbl" for="s-addr">${t('address_label')}</label><textarea id="s-addr" class="field" rows="3" data-bind="st.user.address">${esc(st.user.address)}</textarea></div><div><label class="lbl" for="s-street">${t('street_label')}</label><input id="s-street" class="field" data-bind="st.user.street" value="${esc(st.user.street)}"></div><p class="sub">${t('phone_label')}: +91 ${esc(fPhone(st.user.phone))}</p></section>
+  return `<section class="card"><h3 class="sec">${t('profile')}</h3><div><label class="lbl" for="s-name">${t('name_label')}</label><input id="s-name" class="field" data-bind="st.user.name" value="${esc(st.user.name)}" autocomplete="name"></div><div><label class="lbl" for="s-addr">${t('address_label')}</label><textarea id="s-addr" class="field" rows="3" data-bind="st.user.address">${esc(st.user.address)}</textarea></div>
+${st.user.verified ? `<div><p class="lbl">${t('street_label')}</p><p class="ro-field">${esc(st.user.street)}<small>${t('street_assigned')}</small></p></div>` : `<div><label class="lbl" for="s-street">${t('street_opt')}</label><input id="s-street" class="field" data-bind="st.user.street" value="${esc(st.user.street)}"></div>`}<p class="sub">${t('phone_label')}: +91 ${esc(fPhone(st.user.phone))}</p></section>
+${verRow()}
 <section class="card"><h3 class="sec">${t('language')}</h3><div class="langs">${['en', 'hi', 'kn'].map(l => `<button class="lang ${st.lang === l ? 'on' : ''}" data-act="lang" data-v="${l}" lang="${l}" aria-pressed="${st.lang === l}">${NATIVE[l]}<small>${ENGN[l]}</small></button>`).join('')}</div></section>
 <section class="card"><h3 class="sec">${t('text_size')}</h3><div class="seg">${[0, 1, 2].map(i => `<button class="${st.size === i ? 'on' : ''}" data-act="size-set" data-v="${i}" aria-pressed="${st.size === i}" style="font-size:${[15, 18, 21][i]}px">A${'+'.repeat(i)}</button>`).join('')}</div><p class="sub">${t('size_' + st.size)}</p></section>
 <section class="card"><h3 class="sec">${t('appearance')}</h3><div class="seg"><button class="${st.mode === 'light' ? 'on' : ''}" data-act="mode" data-v="light" aria-pressed="${st.mode === 'light'}">${ic('sun')}${t('light')}</button><button class="${st.mode === 'dark' ? 'on' : ''}" data-act="mode" data-v="dark" aria-pressed="${st.mode === 'dark'}">${ic('moon')}${t('dark')}</button></div></section>
 <section class="card">${swRow('read_aloud_setting', st.readAloud, 'read-toggle', '', 'read_aloud_d')}</section>
+<a class="place" href="#staff"><span class="ti sm">${ic('staff')}</span><span class="grow"><b>${t('staff_version')}</b><small>${t('staff_version_d')}</small></span>${ic('right')}</a>
 <button class="btn ghost" data-act="logout">${ic('logout')}${t('logout')}</button>
-<button class="btn soft" data-act="reset">${t('reset_demo')}</button>
 <p class="note center">${t('about')}</p>`;
+}
+function vVerify(){
+  const v = st.user.verify || {status:'none'}, F = U.vf, E = F.errs || {};
+  if (st.user.verified) return `<section class="card done-card"><div class="done-ic">${ic('check')}</div><h2 class="t">${t('ver_ok_t')}</h2><p>${t('ver_ok_b', {street:st.user.street || '-', route:(st.route && st.route.name) || '-'})}</p></section>${st.user.home ? `<div class="mapbox kmap sm" data-map="myhome"></div>` : ''}<p class="note">${t('id_private')}</p>`;
+  if (v.status === 'pending' && !F.editing) return `<section class="card done-card"><div class="done-ic wait">${ic('clock')}</div><h2 class="t">${t('ver_pending_t')}</h2><p>${t('ver_pending_b', {date:fDay(v.submittedAt || now())})}</p><p class="sub">${t('trk_pending')}</p></section><button class="btn ghost" data-act="vf-edit">${ic('card')}${t('ver_again')}</button>`;
+  const photo = F.url
+    ? `<div class="preview id"><img src="${F.url}" alt="${esc(tt('id_photo'))}"><button class="ibtn" data-act="vf-clear" aria-label="${esc(tt('remove_proof'))}">${ic('x')}</button></div>`
+    : `<label class="drop tall"><input type="file" accept="image/*" data-change="vf-file" aria-label="${esc(tt('id_photo_btn'))}"><span class="oi">${ic('camera')}</span><span><b>${t('id_photo_btn')}</b><small>${t('id_photo_d')}</small></span></label>`;
+  return `${v.status === 'rejected' ? `<section class="card vban no"><div class="row">${ic('alert')}<div class="grow"><b>${t('ver_no_t')}</b><p class="sub">${t('ver_no_b', {reason:v.reason || '-'})}</p></div></div></section>` : ''}
+<section class="card"><div class="kh"><span class="kh-ic">${ic('shield')}</span><div class="grow"><b>${t('ver_title')}</b><p class="sub">${t('ver_lead')}</p></div></div></section>
+<section><p class="lbl">1 · ${t('id_type')}</p><div class="chips">${SEED.ID_TYPES.map(k => `<button class="chip ${F.idType === k ? 'on' : ''}" data-act="vf-type" data-v="${k}" aria-pressed="${F.idType === k}">${t('id_' + k)}</button>`).join('')}</div>${F.idType === 'aadhaar' ? `<p class="note mt">${t('id_aadhaar_note')}</p>` : ''}${E.type ? `<p class="err">${t('ver_need_type')}</p>` : ''}</section>
+<section><p class="lbl">2 · ${t('id_photo')}</p>${photo}<p class="privacy">${ic('shield')}<span>${t('id_private')}</span></p>${E.photo ? `<p class="err">${t('ver_need_photo')}</p>` : ''}</section>
+<section><p class="lbl">3 · ${t('home_loc')}</p><p class="sub">${t('home_loc_d')}</p><div class="locrow mt"><button class="btn ghost sm" data-act="vf-loc">${ic('pin')}${t('use_my_loc')}</button><p class="sub" id="vf-locmsg">${locMsg(F)}</p></div><div class="mapbox kmap pick mt" data-map="verify"></div></section>
+<section><label class="lbl" for="vf-addr">4 · ${t('address_label')}</label><textarea id="vf-addr" class="field" rows="2" data-bind="vf.address">${esc(F.address)}</textarea><label class="lbl mt" for="vf-street">${t('street_opt')}</label><input id="vf-street" class="field" data-bind="vf.street" value="${esc(F.street)}"></section>
+<button class="btn" data-act="vf-send"${F.sending ? ' disabled' : ''}>${F.sending ? spin() + t('sending') : ic('send') + t('ver_send')}</button>`;
 }
 function vCallback(){
   const C = U.cb;
   if (C.phase === 'done'){
     const r = C.result;
     return `<section class="card done-card"><div class="done-ic">${ic('phone')}</div><h2 class="t">${t('cb_done')}</h2><p>${t('cb_done_d', {phone:fPhone(st.user.phone)})}</p><p class="note">${esc(r.id)}</p></section>
-<section class="card"><h3 class="sec">${t('cb_summary')}</h3>${r.summary ? `<p>${esc(r.summary)}</p>` : ''}<dl class="facts"><dt>${t('cb_cat')}</dt><dd>${t(CBKEY[r.cat] || 'cat_other')}</dd><dt>${t('urgency')}</dt><dd>${t('sev_' + r.urgency)}</dd>${r.dept ? `<dt>${t('department')}</dt><dd>${esc(r.dept)}</dd>` : ''}</dl>${r.advice ? `<div class="ai"><h4>${ic('spark')}${t('cb_advice')}</h4><p>${esc(r.advice)}</p></div>` : ''}${r.ai ? '' : `<p class="note">${t('ai_unavailable')}</p>`}</section>
+<section class="card"><h3 class="sec">${t('cb_summary')}</h3>${r.summary ? `<p>${esc(r.summary)}</p>` : ''}<dl class="facts"><dt>${t('cb_cat')}</dt><dd>${t(CBKEY[r.cat] || 'cat_other')}</dd><dt>${t('urgency')}</dt><dd>${t('sev_' + r.urgency)}</dd>${r.dept ? `<dt>${t('department')}</dt><dd>${esc(r.dept)}</dd>` : ''}</dl>${r.advice ? `<div class="ai"><h4>${ic('spark')}${t('cb_advice')}</h4><p>${esc(r.advice)}</p></div>` : ''}</section>
 <button class="btn ghost" data-act="cb-new">${t('cb_new')}</button>`;
   }
   const busy = C.phase === 'loading';
@@ -782,7 +989,7 @@ function vCallback(){
 }
 function vHelp(){
   return `<main class="chat" id="screen"><div class="chat-strip${aiOn() ? '' : ' off'}" data-noread>${aiOn() ? ic('spark') + t('chat_sub') : ic('alert') + t('ai_offline')}</div>
-<div class="msgs" id="msgs" aria-live="polite">${helloHtml()}${U.chat.map(msgHtml).join('')}${U.chat.length ? '' : sugg()}</div>
+<div class="msgs" id="msgs" aria-live="polite"><div class="msgs-in">${helloHtml()}${U.chat.map(msgHtml).join('')}${U.chat.length ? '' : sugg()}</div></div>
 <div class="cb-link"><button class="linkbtn" data-act="open" data-v="callback">${ic('phone')}${t('chat_callback')}</button></div>
 <form class="composer" data-form="chat">${micBtn('chat-in')}<textarea id="chat-in" rows="1" data-bind="chatDraft" placeholder="${esc(tt('chat_ph'))}" aria-label="${esc(tt('chat_ph'))}">${esc(U.chatDraft)}</textarea><button class="ibtn send" type="submit" aria-label="${esc(tt('send'))}"${U.chatBusy ? ' disabled' : ''}>${ic('send')}</button></form></main>`;
 }
@@ -796,6 +1003,7 @@ function vBody(c){
     case 'sell': return vSell();
     case 'settings': return vSettings();
     case 'callback': return vCallback();
+    case 'verify': return vVerify();
     case 'complaint': return vComplaint(c.id);
     default: return vHome();
   }
@@ -811,20 +1019,29 @@ function renderOverlay(){
   if (U.call) h += callHtml();
   o.innerHTML = h;
 }
+function siteLabels(){
+  const a = $('#sw-cit'), b = $('#sw-staff');
+  if (a) a.textContent = st.lang ? tt('site_citizen') : 'Citizen';
+  if (b) b.textContent = st.lang ? tt('site_staff') : 'Staff';
+}
 function render(){
   const root = document.documentElement;
   root.lang = st.lang || 'en'; root.dataset.mode = st.mode; root.style.setProperty('--fs', SIZES[st.size] || SIZES[0]);
+  siteLabels();
   const view = $('#view'); if (!view) return;
+  unmountMaps();
   const c = cur(), key = [st.lang, st.logged, c.v, c.id || '', U.repTab].join(':');
   const old = $('#screen'), keep = (old && U.lastView === key) ? old.scrollTop : 0;
   let h;
   if (!st.lang) h = vLang();
   else if (!st.logged) h = vLogin();
-  else { const body = vBody(c); h = topbar(c) + (c.v === 'help' ? body : `<main class="screen" id="screen">${body}</main>`) + tabbar(); }
+  else { const body = vBody(c); h = `<div class="shell">${tabbar()}${topbar(c)}${c.v === 'help' ? body : `<main class="screen" id="screen"><div class="wrap">${body}</div></main>`}</div>`; }
   view.innerHTML = h;
   U.lastView = key;
   const scr = $('#screen'); if (scr && c.v !== 'help') scr.scrollTop = keep;
   if (c.v === 'help'){ const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight; const ta = $('#chat-in'); if (ta) autosize(ta); }
+  if (st.logged) mountMaps();
+  trkSig = sigOf(trackInfo());
   renderOverlay(); updateBadge();
 }
 const toTop = () => { const s = $('#screen'); if (s) s.scrollTop = 0; };
@@ -840,45 +1057,61 @@ function openTarget(v){
   U.sheet = null;
   if (['home', 'report', 'map', 'kasa', 'help'].includes(v)){ U.tab = v; U.stack = []; }
   else if (v === 'track'){ U.tab = 'report'; U.repTab = 'track'; U.stack = []; }
-  else { if (v === 'book' && U.bk.phase === 'form') U.bk.addr = st.user.address; if (cur().v !== v) U.stack.push({v}); }
+  else {
+    if (v === 'book' && U.bk.phase === 'form') U.bk.addr = st.user.address;
+    if (v === 'verify' && !U.vf.file && !U.vf.idType){ U.vf = freshVF(); delete MAPVIEW.verify; delete FITKEY.verify; }
+    if (cur().v !== v) U.stack.push({v});
+  }
   render(); toTop();
 }
 function clearFile(){ const R = U.rf; if (R.url){ try { URL.revokeObjectURL(R.url); } catch (e) {} } R.file = null; R.url = ''; R.video = false; R.ai = null; }
+function clearVfFile(){ const F = U.vf; if (F.url){ try { URL.revokeObjectURL(F.url); } catch (e) {} } F.file = null; F.url = ''; }
 async function submitReport(){
   const R = U.rf; if (R.sending) return;
-  R.errs = {cat:!R.cat, proof:R.cat === 'person' && !R.file, confirm:!R.confirm, place:R.placeMode === 'other' && !R.place.trim()};
+  R.errs = {cat:!R.cat, proof:R.cat === 'person' && !R.file, confirm:!R.confirm, place:(R.placeMode === 'other' && !R.place.trim()) || (R.placeMode === 'gps' && R.lat == null)};
   if (Object.values(R.errs).some(Boolean)){ render(); setTimeout(() => { const e = $('.err'); if (e) e.scrollIntoView({block:'center', behavior:'smooth'}); }, 40); return; }
   const ai = (R.ai && typeof R.ai === 'object') ? {summary:R.ai.summary, types:R.ai.waste_types, severity:R.ai.severity} : null;
   R.sending = true; render();
   try {
     const photo = R.file && !R.video ? await shrink(R.file) : null;
-    const c = await DATA.call('fileComplaint', {cat:R.cat, placeMode:R.placeMode, place:R.place.trim(), spotId:R.spotId, details:R.details.trim(), who:WHO[R.cat] ? R.who : '', whoId:R.whoId.trim(), proof:R.file ? (R.video ? 'video' : 'photo') : null, ai, photo});
+    const c = await DATA.call('fileComplaint', {cat:R.cat, placeMode:R.placeMode, place:R.place.trim(), spotId:R.spotId, lat:R.placeMode === 'gps' ? R.lat : null, lng:R.placeMode === 'gps' ? R.lng : null,
+      details:R.details.trim(), who:WHO[R.cat] ? R.who : '', whoId:R.whoId.trim(), proof:R.file ? (R.video ? 'video' : 'photo') : null, ai, photo});
     st.complaints = [c].concat(st.complaints.filter(x => x.id !== c.id));
     clearFile(); U.rf = freshRF(); U.rf.sentId = c.id; save(); render(); toTop();
     toast(tt('report_sent'), tt('report_sent_d', {id:c.id}), 'app', 'check');
     refreshSoon();
   } catch (e){ if (U.rf === R){ R.sending = false; render(); } failToast(e); }
 }
-async function reportMissed(add){
+async function submitVerify(){
+  const F = U.vf; if (F.sending) return;
+  F.errs = {type:!F.idType, photo:!F.file};
+  if (F.errs.type || F.errs.photo){ render(); setTimeout(() => { const e = $('.err'); if (e) e.scrollIntoView({block:'center', behavior:'smooth'}); }, 40); return; }
+  F.sending = true; render();
+  try {
+    const photo = await shrink(F.file, 1400, 0.82);
+    const u = await DATA.call('submitVerification', {idType:F.idType, photo, lat:F.lat, lng:F.lng, address:F.address.trim(), street:F.street.trim()});
+    st.user = Object.assign({}, st.user, u); save();
+    clearVfFile(); U.vf = freshVF(); render(); toTop();
+    toast(tt('ver_sent_t'), tt('ver_pending_b', {date:fDay(now())}), 'app', 'check');
+    refreshSoon();
+  } catch (e){ F.sending = false; render(); failToast(e); }
+}
+async function reportMissed(){
   try {
     const was = st.missed.alertedAt;
-    st.missed = await DATA.call('reportMissed', !!add);
+    st.missed = await DATA.call('reportMissed');
     save(); render();
-    if (!add && !st.missed.alertedAt) toast(tt('missed_you'), tt('missed_count', {n:st.missed.count, street:st.user.street}), 'app', 'check');
+    if (!st.missed.alertedAt) toast(tt('missed_you'), tt('missed_count', {n:st.missed.count, street:st.user.street}), 'app', 'check');
     if (!was && st.missed.alertedAt) refreshSoon(50); else refreshSoon();
   } catch (e){ failToast(e); }
-}
-async function startRoute(){
-  try { st.route = await DATA.call('startRoute'); U.routeDone = false; save(); render(); refreshSoon(400); }
-  catch (e){ failToast(e); }
 }
 async function bookConfirm(){
   const b = U.bk; if (!b.est || !b.type || b.busy) return;
   b.busy = true; render();
   try {
     const photo = b.file ? await shrink(b.file) : null;
-    const p = await DATA.call('bookPickup', {type:b.type, aiType:b.aiType, est:b.est, veh:b.veh, aiVeh:b.aiVeh, when:b.when, addr:b.addr, photo});
-    st.pickup = p; st.bkSeen = ''; clearBkFile(); U.bk = freshBK(); save(); render(); toTop(); refreshSoon();
+    const p = await DATA.call('bookPickup', {type:b.type, aiType:b.aiType, est:b.est, veh:b.veh, aiVeh:b.aiVeh, when:b.when, addr:b.addr, photo, lat:b.lat, lng:b.lng});
+    st.pickup = p; st.bkSeen = ''; clearBkFile(); U.bk = freshBK(); delete MAPVIEW.book; delete FITKEY.book; save(); render(); toTop(); refreshSoon(); pollTrack(true);
   } catch (e){ b.busy = false; render(); failToast(e); }
 }
 async function pickupAct(op){
@@ -887,27 +1120,13 @@ async function pickupAct(op){
   catch (e){ failToast(e); refreshSoon(); }
 }
 async function sellConfirm(){
-  const s = U.sell, kg = sum(RC.map(r => s.q[r.k])); if (!kg || s.busy) return;
+  const s = U.sell, kg = sum(rates().map(r => s.q[r.k] || 0)); if (!kg || s.busy) return;
   s.busy = true; render();
   try {
     const r = await DATA.call('bookSale', {q:s.q, slot:sellSlots()[s.slot]});
     s.done = {kg:r.kg, amt:r.amt, slot:r.slot}; s.busy = false;
     st.sales = [r].concat(st.sales.filter(x => x.id !== r.id)); save(); render(); toTop(); refreshSoon();
   } catch (e){ s.busy = false; render(); failToast(e); }
-}
-function routeTick(){
-  const r = routeInfo();
-  $$('[data-veh]').forEach(g => g.setAttribute('transform', `translate(${r.x.toFixed(1)} ${r.y.toFixed(1)})`));
-  const ks = $('#k-status'); if (ks){ ks.innerHTML = kStatus(r); ks.classList.toggle('live', r.run); }
-  const kl = $('#k-stops'); if (kl) kl.innerHTML = kStops(r);
-  const hb = $('#hero-big'); if (hb) hb.textContent = heroBig(r);
-  const hs = $('#hero-s'); if (hs) hs.textContent = heroSub(r);
-  if (r.done && !U.routeDone){ U.routeDone = true; const v = cur().v; if (v === 'kasa' || v === 'home') softRender(); }
-}
-function bookTick(){
-  const p = bkP(), [x, y] = BK.at(p);
-  $$('[data-bkveh]').forEach(g => g.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)})`));
-  const e = $('#bk-eta'); if (e) e.textContent = tt('eta_min', {n:Math.max(1, Math.ceil((1 - p) * 12))});
 }
 function act(a, v, id, el){
   const R = U.rf;
@@ -925,14 +1144,15 @@ function act(a, v, id, el){
       DATA.call('requestOtp', p).then(() => { U.login.step = 'otp'; U.login.otp = ''; render(); focusSoon('#otp'); }).catch(e => { U.login.err = errText(e); render(); });
       break;
     }
-    case 'login-demo-code': U.login.otp = '1234'; U.login.err = ''; render(); break;
+    case 'login-fill-code': U.login.otp = '1234'; U.login.err = ''; render(); break;
     case 'login-verify': {
       if (U.login.busy) break;
       U.login.busy = true;
       DATA.call('verifyOtp', U.login.phone, (U.login.otp || '').trim()).then(r => {
-        U.login.busy = false; U.login.err = ''; U.login.step = 'profile';
-        st.user = Object.assign({}, st.user, r.user); if (!st.user.name) st.user.name = tt('demo_name');
-        render();
+        U.login.busy = false; U.login.err = '';
+        st.user = Object.assign({}, fresh().user, r.user);
+        if (!r.isNew && st.user.name){ finishLogin(); return; }   // a returning citizen goes straight in
+        U.login.step = 'profile'; render();
       }).catch(e => { U.login.busy = false; U.login.err = /otp/.test((e && e.code) || '') ? tt('wrong_otp') : errText(e); render(); });
       break;
     }
@@ -940,18 +1160,12 @@ function act(a, v, id, el){
     case 'login-save': {
       if (U.login.busy) break;
       st.user.phone = U.login.phone || st.user.phone;
-      if (!st.user.name.trim()) st.user.name = tt('demo_name');
-      if (!st.user.street.trim()) st.user.street = SEED.DEFAULT_STREET;
       U.login.busy = true;
-      DATA.call('saveProfile', {name:st.user.name, address:st.user.address, street:st.user.street}).then(u => {
-        U.login.busy = false; st.user = Object.assign({}, st.user, u); st.logged = true; booted = false; shown.clear();
-        U.tab = 'home'; U.stack = []; U.bk = freshBK(); save(); render();
-        toast(tt('welcome_t', {name:firstName()}), tt('welcome_b'), 'app', 'check');
-        refresh(); startWatch();
-      }).catch(e => { U.login.busy = false; failToast(e); });
+      const p = {name:st.user.name.trim(), address:st.user.address.trim()}; if (!st.user.verified) p.street = (st.user.street || '').trim();
+      DATA.call('saveProfile', p).then(u => { U.login.busy = false; st.user = Object.assign({}, st.user, u); finishLogin(true); }).catch(e => { U.login.busy = false; failToast(e); });
       break;
     }
-    case 'tab': U.tab = v; U.stack = []; U.sheet = null; render(); toTop(); break;
+    case 'tab': U.tab = v; U.stack = []; U.sheet = null; render(); toTop(); if (v === 'kasa' || v === 'home') pollTrack(true); break;
     case 'open': openTarget(v); break;
     case 'back': U.stack.pop(); render(); break;
     case 'read': if (U.speaking) stopSpeak(); else readScreen(); updateSpeakBtn(); break;
@@ -966,34 +1180,38 @@ function act(a, v, id, el){
     case 'rep-tab': U.repTab = v; if (v === 'new' && R.sentId) U.rf = freshRF(); render(); toTop(); break;
     case 'open-c': U.stack.push({v:'complaint', id}); render(); toTop(); break;
     case 'rf-cat': R.cat = v; R.errs.cat = false; if (WHO[v] && !WHO[v].includes(R.who)) R.who = WHO[v][0]; render(); break;
-    case 'rf-place': R.placeMode = v; render(); break;
+    case 'rf-place': R.placeMode = v; R.errs.place = false; render(); if (v === 'gps' && R.lat == null) locate(R, 'rgps'); break;
+    case 'rf-loc': locate(R, 'rgps'); break;
     case 'rf-who': R.who = v; render(); break;
     case 'rf-clear': clearFile(); render(); break;
     case 'rf-ai-use': if (R.ai && R.ai.suggested_category){ R.cat = R.ai.suggested_category; if (WHO[R.cat] && !WHO[R.cat].includes(R.who)) R.who = WHO[R.cat][0]; } render(); break;
     case 'rf-submit': submitReport(); break;
     case 'rf-another': U.rf = freshRF(); render(); toTop(); break;
-    case 'missed': reportMissed(false); break;
-    case 'missed-add': reportMissed(true); break;
-    case 'route-start': startRoute(); break;
+    case 'missed': reportMissed(); break;
     case 'pref': st.prefs[v] = !st.prefs[v]; save(); render(); DATA.call('savePrefs', st.prefs).catch(failToast); break;
     case 'via': st.prefs.via = v; save(); render(); DATA.call('savePrefs', st.prefs).catch(failToast); break;
-    case 'test-alert': fiveAlert(); break;
     case 'filter': U.mapFilter = v; render(); break;
     case 'spot': U.sheet = {type:'spot', id}; renderOverlay(); break;
     case 'rep': U.sheet = {type:'rep', id}; renderOverlay(); break;
     case 'spot-ai': spotAI(id); break;
     case 'spot-report': { const s = spots().find(x => x.id === id); U.sheet = null; U.tab = 'report'; U.stack = []; U.repTab = 'new'; U.rf = freshRF(); U.rf.cat = 'dumping'; U.rf.placeMode = 'other'; U.rf.place = s ? L(s.name) : ''; U.rf.spotId = s ? s.id : null; render(); toTop(); break; }
+    case 'vf-type': U.vf.idType = v; U.vf.errs.type = false; render(); break;
+    case 'vf-loc': locate(U.vf, 'verify'); break;
+    case 'vf-clear': clearVfFile(); render(); break;
+    case 'vf-edit': U.vf = freshVF(); U.vf.editing = true; delete MAPVIEW.verify; delete FITKEY.verify; render(); toTop(); break;
+    case 'vf-send': submitVerify(); break;
     case 'bk-type': U.bk.type = v; U.bk.veh = (v === 'bulky' || (U.bk.est && U.bk.est.kg > 300) || U.bk.aiVeh === 'truck') ? 'truck' : 'auto'; render(); break;
     case 'bk-size': { const z = SIZE_EST[v]; if (!z) break; U.bk.est = {kg:z.kg, min:z.min, max:z.max, items:[], note:'', src:'size', size:v}; U.bk.kg = z.kg; U.bk.aiVeh = null; if (v === 'l' && U.bk.type === 'bulky') U.bk.veh = 'truck'; render(); break; }
     case 'bk-manual': U.bk.ai = 'manual'; render(); break;
     case 'bk-clear': clearBkFile(); U.bk.ai = null; U.bk.est = null; U.bk.aiVeh = null; render(); break;
     case 'bk-veh': U.bk.veh = v; render(); break;
     case 'bk-when': U.bk.when = v; render(); break;
+    case 'bk-loc': { const b = U.bk; if (b.locBusy) break; b.locBusy = true; b.locErr = ''; render(); getLoc().then(p => { b.lat = p.lat; b.lng = p.lng; }).catch(() => { b.locErr = 'fail'; }).then(() => { b.locBusy = false; if (cur().v === 'book') render(); }); break; }
     case 'bk-confirm': bookConfirm(); break;
     case 'bk-handover': pickupAct('handoverPickup'); break;
     case 'bk-cancel': pickupAct('cancelPickup'); break;
     case 'bk-new': if (st.pickup) st.bkSeen = st.pickup.id; clearBkFile(); U.bk = freshBK(); save(); render(); toTop(); break;
-    case 'sell-q': { const k = el.dataset.k; U.sell.q[k] = Math.max(0, Math.min(200, U.sell.q[k] + (+v))); render(); break; }
+    case 'sell-q': { const k = el.dataset.k; U.sell.q[k] = Math.max(0, Math.min(200, (U.sell.q[k] || 0) + (+v))); render(); break; }
     case 'sell-slot': U.sell.slot = +v; render(); break;
     case 'sell-confirm': sellConfirm(); break;
     case 'sell-new': U.sell = freshSell(); render(); toTop(); break;
@@ -1008,40 +1226,46 @@ function act(a, v, id, el){
     case 'logout': {
       DATA.call('logout').catch(() => {}); stopWatch();
       st = Object.assign(fresh(), {lang:st.lang, mode:st.mode, size:st.size, readAloud:st.readAloud});
-      booted = false; shown.clear();
-      U.login = {step:'phone', phone:'', otp:'', err:''}; U.stack = []; U.tab = 'home'; U.sheet = null; U.chat = [];
+      booted = false; shown.clear(); trk = null; dropMapViews();
+      U.login = {step:'phone', phone:'', otp:'', err:''}; U.stack = []; U.tab = 'home'; U.sheet = null; U.chat = []; U.rf = freshRF(); U.bk = freshBK(); U.vf = freshVF(); U.sell = freshSell();
       save(); render(); break;
     }
-    case 'reset': {
-      Object.assign(U, {tab:'home', stack:[], repTab:'new', rf:freshRF(), bk:freshBK(), sell:freshSell(), chat:[], chatDraft:'', chatBusy:false, cb:{text:'', phase:'form', result:null, err:''}, spotAI:{}, sheet:null, call:null});
-      st.bkSeen = ''; booted = false; shown.clear(); render();
-      DATA.call('resetMyDemo').then(() => refresh()).catch(failToast);
-      break;
-    }
   }
+}
+function finishLogin(fromProfile){
+  st.logged = true; booted = false; shown.clear(); trk = null; dropMapViews();
+  U.login = {step:'phone', phone:'', otp:'', err:''};
+  U.tab = 'home'; U.stack = []; U.bk = freshBK(); U.vf = freshVF(); save(); render();
+  const fn = firstName();
+  toast(fn ? tt('welcome_t', {name:fn}) : tt('greet_plain'), tt('welcome_b'), 'app', 'check');
+  refresh(); startWatch(); pollTrack(true);
+  void fromProfile;
 }
 
 /* ---------- events ---------- */
 document.addEventListener('click', e => {
+  if (staffShown()) return;
   const sc = e.target.closest('[data-scrim]');
   if (sc && e.target === sc){ U.sheet = null; renderOverlay(); return; }
-  const el = e.target.closest('[data-act]'); if (!el) return;
+  const el = e.target.closest('[data-act]'); if (!el || !el.closest('#app')) return;
   act(el.dataset.act, el.dataset.v, el.dataset.id, el);
 });
 document.addEventListener('change', e => {
-  const el = e.target, n = el.dataset && el.dataset.change; if (!n) return;
+  const el = e.target, n = el.dataset && el.dataset.change; if (!n || !el.closest('#app')) return;
   if (n === 'rf-file'){ const f = el.files && el.files[0]; if (!f) return; clearFile(); const R = U.rf; R.file = f; R.video = /^video\//.test(f.type); R.url = URL.createObjectURL(f); R.errs.proof = false; render(); if (!R.video) aiPhoto(f); }
   if (n === 'rf-confirm'){ U.rf.confirm = el.checked; U.rf.errs.confirm = false; }
   if (n === 'bk-file'){ const f = el.files && el.files[0]; if (!f) return; clearBkFile(); const b = U.bk; b.file = f; b.url = URL.createObjectURL(f); b.est = null; b.aiVeh = null; b.ai = null; render(); aiWeigh(f); }
+  if (n === 'vf-file'){ const f = el.files && el.files[0]; if (!f || !/^image\//.test(f.type)) return; clearVfFile(); U.vf.file = f; U.vf.url = URL.createObjectURL(f); U.vf.errs.photo = false; render(); }
 });
 document.addEventListener('input', e => {
-  const el = e.target;
+  const el = e.target; if (!el.closest || !el.closest('#app')) return;
   if (el.id === 'ph'){ const v = el.value.replace(/\D/g, '').slice(0, 10); if (v !== el.value) el.value = v; }
   if (el.id === 'otp'){ const v = el.value.replace(/\D/g, '').slice(0, 4); if (v !== el.value) el.value = v; }
   if (el.dataset && el.dataset.bind) setBind(el.dataset.bind, el.value);
   if (el.id === 'chat-in') autosize(el);
 });
 document.addEventListener('keydown', e => {
+  if (staffShown()) return;
   const el = e.target;
   if (e.key === 'Escape'){ if (U.call){ U.call = null; stopSpeak(); renderOverlay(); } else if (U.sheet){ U.sheet = null; renderOverlay(); } return; }
   if (e.key === 'Enter'){
@@ -1049,21 +1273,20 @@ document.addEventListener('keydown', e => {
     if (el.id === 'ph'){ e.preventDefault(); act('login-send'); return; }
     if (el.id === 'otp'){ e.preventDefault(); act('login-verify'); return; }
   }
-  if ((e.key === 'Enter' || e.key === ' ') && el.classList && el.classList.contains('pin')){ e.preventDefault(); act('spot', null, el.dataset.id, el); }
 });
-document.addEventListener('submit', e => { e.preventDefault(); if (e.target.dataset.form === 'chat') chatSend(U.chatDraft); });
+document.addEventListener('submit', e => { if (!e.target.closest('#app')) return; e.preventDefault(); if (e.target.dataset.form === 'chat') chatSend(U.chatDraft); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && st.logged){ refreshSoon(100); pollTrack(true); } });
+window.addEventListener('hashchange', () => { setTimeout(() => { if (!staffShown()){ render(); if (st.logged){ refreshSoon(100); pollTrack(true); } } }, 0); });
+let ticking = false, lastTick = 0;
 setInterval(() => {
-  const sb = document.getElementById('sb-time'); if (sb){ const d = new Date(); sb.textContent = ((d.getHours() + 11) % 12 + 1) + ':' + String(d.getMinutes()).padStart(2, '0'); }
-  if (!st.logged) return;
-  const r = routeInfo(), p = curPickup();
-  if (r.run || (r.done && !U.routeDone)) routeTick();
-  if (p && p.status === 'onway') bookTick();
-  // In the Claude-hosted page and in browser-only mode, this page runs the clock for its own pickups and route alerts.
+  if (!st.logged || staffShown()) return;
+  const v = cur().v, fast = v === 'kasa' || v === 'home' || (v === 'book' && curPickup());
+  if (fast ? Date.now() - lastTrk > 2800 : Date.now() - lastTrk > 20000) pollTrack();
+  // In the Claude-hosted page and in browser-only mode this page runs the clock for its own pickups and truck alerts.
   // (The KasaTrace server runs it for everyone.)
-  const busy = r.run || (p && (p.status === 'finding' || p.status === 'onway'));
-  if (busy && DATA.mode !== 'server' && !U.ticking && Date.now() - (U.lastTick || 0) > 1800){
-    U.ticking = true; U.lastTick = Date.now();
-    DATA.call('tick').then(ch => { U.ticking = false; if (ch) refreshSoon(50); }).catch(() => { U.ticking = false; });
+  if (DATA.mode !== 'server' && DATA.mode !== 'starting' && !ticking && Date.now() - lastTick > 2000){
+    ticking = true; lastTick = Date.now();
+    DATA.call('tick').then(ch => { ticking = false; if (ch) refreshSoon(50); }).catch(() => { ticking = false; });
   }
 }, 1000);
 
@@ -1071,9 +1294,13 @@ setInterval(() => {
 render();
 DATA.ready.then(mode => {
   document.documentElement.dataset.backend = mode;
-  const el = document.getElementById('side-data'); if (el) el.textContent = DATA.label;
-  if (st.logged){ refresh(); startWatch(); }
-  else if (DATA.api && typeof DATA.api.publicMap === 'function') DATA.call('publicMap').then(m => { m = cleanBoot(m); st.spots = m.spots; st.mapReports = m.mapReports; }).catch(() => {});
-  render();
+  if (st.logged){
+    if (!DATA.api.hasSession()) signedOut();
+    else { refresh(); startWatch(); pollTrack(true); }
+  }
+  else DATA.call('publicMap').then(m => { m = cleanBoot(m); st.spots = m.spots; st.mapReports = m.mapReports; if (m.ward) st.ward = m.ward; }).catch(() => {});
+  // someone may already be typing their number: don't pull the field out from under them
+  const a = document.activeElement;
+  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.closest('#view')) pendingRender = true; else render();
 });
 }

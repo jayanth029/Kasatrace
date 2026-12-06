@@ -1,11 +1,11 @@
--- KasaTrace database schema (SQLite, used by the self-hosted Node.js server).
+-- KasaTrace database schema, version 2 (SQLite, used by the Node.js server).
 -- The production PostgreSQL + PostGIS version is in db/postgres/schema.sql.
--- Times are Unix milliseconds. *_json columns hold JSON text.
+-- Times are Unix milliseconds. *_json columns hold JSON text. Positions are WGS84 latitude/longitude.
 
 PRAGMA foreign_keys = ON;
 
 -- ---------- system ----------
-CREATE TABLE IF NOT EXISTS meta (
+CREATE TABLE IF NOT EXISTS meta (          -- settings (presentation simulation, schedule), recycling rates, seed marker
   key        TEXT PRIMARY KEY,
   value      TEXT NOT NULL
 );
@@ -14,38 +14,38 @@ CREATE TABLE IF NOT EXISTS counters (      -- running numbers for readable IDs (
   value      INTEGER NOT NULL
 );
 
--- ---------- wards and people ----------
-CREATE TABLE IF NOT EXISTS wards (
-  id         TEXT PRIMARY KEY,
-  name       TEXT NOT NULL,
-  dry_days   TEXT NOT NULL,                -- JSON list of weekdays, 0 = Sunday
-  slot       TEXT NOT NULL,                -- usual collection time
-  officer    TEXT,
-  contractor TEXT
-);
-
+-- ---------- people ----------
 CREATE TABLE IF NOT EXISTS users (         -- citizens
-  id          TEXT PRIMARY KEY,
-  phone       TEXT NOT NULL UNIQUE CHECK (length(phone) = 10),
-  name        TEXT NOT NULL DEFAULT '',
-  address     TEXT NOT NULL DEFAULT '',
-  street      TEXT NOT NULL DEFAULT '',
-  street_key  TEXT NOT NULL DEFAULT '',    -- lower-case street, for grouping homes on one street
-  ward_id     TEXT REFERENCES wards(id),
-  prefs_json  TEXT NOT NULL DEFAULT '{}',  -- {two, start, five, via: app|sms|call}
-  created_at  INTEGER NOT NULL
+  id           TEXT PRIMARY KEY,
+  phone        TEXT NOT NULL UNIQUE CHECK (length(phone) = 10),
+  name         TEXT NOT NULL DEFAULT '',
+  address      TEXT NOT NULL DEFAULT '',
+  street       TEXT NOT NULL DEFAULT '',   -- assigned by officials once verified
+  street_key   TEXT NOT NULL DEFAULT '',
+  ward_id      TEXT,
+  prefs_json   TEXT NOT NULL DEFAULT '{}', -- {two, start, five, via: app|sms|call}
+  verify_json  TEXT NOT NULL DEFAULT '{"status":"none"}',  -- {status: none|pending|verified|rejected, idType, idPhotoId, submittedAt, proposed, reviewedAt, reviewedBy, reason}
+  route_id     TEXT,                       -- the collection route officials assigned
+  home_lat     REAL,                       -- the home pin officials confirmed
+  home_lng     REAL,
+  created_at   INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS users_street ON users(street_key);
+CREATE INDEX IF NOT EXISTS users_route ON users(route_id);
 
-CREATE TABLE IF NOT EXISTS staff (         -- ward officers, drivers, marshals
-  id          TEXT PRIMARY KEY,
-  name        TEXT NOT NULL,
-  role        TEXT NOT NULL CHECK (role IN ('officer', 'driver', 'marshal', 'admin')),
-  pin_hash    TEXT NOT NULL,               -- scrypt
-  created_at  INTEGER NOT NULL
+CREATE TABLE IF NOT EXISTS staff (         -- ward officers, drivers, marshals, call-centre agents
+  id             TEXT PRIMARY KEY,         -- login ID
+  name           TEXT NOT NULL,
+  role           TEXT NOT NULL CHECK (role IN ('officer', 'driver', 'marshal', 'agent')),
+  phone          TEXT NOT NULL DEFAULT '',
+  vehicle_no     TEXT,                     -- drivers: the vehicle they drive
+  active         INTEGER NOT NULL DEFAULT 1,
+  pin_hash       TEXT NOT NULL,            -- scrypt
+  created_at     INTEGER NOT NULL,
+  last_login_at  INTEGER
 );
 
-CREATE TABLE IF NOT EXISTS otp_requests (  -- login codes (demo: always 1234, no SMS sent)
+CREATE TABLE IF NOT EXISTS otp_requests (  -- login codes (OTP 1234 for now; an SMS provider can be added)
   phone       TEXT PRIMARY KEY,
   code_hash   TEXT NOT NULL,
   expires_at  INTEGER NOT NULL,
@@ -55,29 +55,29 @@ CREATE TABLE IF NOT EXISTS otp_requests (  -- login codes (demo: always 1234, no
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash  TEXT PRIMARY KEY,            -- sha256 of the cookie value; the raw token is never stored
   kind        TEXT NOT NULL CHECK (kind IN ('citizen', 'staff')),
-  subject_id  TEXT NOT NULL,               -- users.id or staff.id
+  subject_id  TEXT NOT NULL,
   created_at  INTEGER NOT NULL,
   expires_at  INTEGER NOT NULL
 );
 
--- ---------- map ----------
+-- ---------- the map ----------
 CREATE TABLE IF NOT EXISTS spots (         -- green: give waste here, red: cleaned / no dumping, yellow: watched
-  id           TEXT PRIMARY KEY,
-  kind         TEXT NOT NULL CHECK (kind IN ('g', 'r', 'y')),
-  x            REAL NOT NULL,              -- position on the drawn ward map
-  y            REAL NOT NULL,
-  lat          REAL,                       -- real GPS position, when known
-  lng          REAL,
-  name_json    TEXT NOT NULL,              -- {en, hi, kn}
-  note_json    TEXT NOT NULL,
-  hours_json   TEXT,
-  accepts_json TEXT,
-  facts        TEXT NOT NULL DEFAULT '',   -- local facts the AI uses to find the cause
-  cleaned_at   INTEGER,
-  updated_at   INTEGER NOT NULL
+  id             TEXT PRIMARY KEY,
+  kind           TEXT NOT NULL CHECK (kind IN ('g', 'r', 'y')),
+  lat            REAL NOT NULL,
+  lng            REAL NOT NULL,
+  x              REAL, y REAL,             -- position on the drawn map (offline fallback)
+  name_json      TEXT NOT NULL,            -- {en, hi, kn}
+  note_json      TEXT NOT NULL,
+  hours_json     TEXT,
+  accepts_json   TEXT,
+  facts          TEXT NOT NULL DEFAULT '', -- local facts the AI uses to find the cause
+  cleaned_at     INTEGER,
+  clean_photo_id TEXT,
+  updated_at     INTEGER NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS spot_reports (  -- every sighting at a spot (feeds the 7-day bars and the AI cause analysis)
+CREATE TABLE IF NOT EXISTS spot_reports (  -- every sighting at a place (7-day bars and AI cause analysis)
   id           TEXT PRIMARY KEY,
   spot_id      TEXT NOT NULL REFERENCES spots(id) ON DELETE CASCADE,
   at           INTEGER NOT NULL,
@@ -88,18 +88,19 @@ CREATE TABLE IF NOT EXISTS spot_reports (  -- every sighting at a spot (feeds th
 CREATE INDEX IF NOT EXISTS spot_reports_spot_at ON spot_reports(spot_id, at);
 CREATE INDEX IF NOT EXISTS spot_reports_at ON spot_reports(at);
 
--- ---------- complaints ----------
+-- ---------- photos (proof, pickups, ID / address proof) ----------
 CREATE TABLE IF NOT EXISTS photos (
   id          TEXT PRIMARY KEY,
-  kind        TEXT NOT NULL CHECK (kind IN ('proof', 'pickup')),
+  kind        TEXT NOT NULL CHECK (kind IN ('proof', 'pickup', 'id')),
   user_id     TEXT,
-  ref_id      TEXT,                        -- complaint or pickup id
+  ref_id      TEXT,
   mime        TEXT NOT NULL,
   bytes       INTEGER NOT NULL,
   path        TEXT NOT NULL,               -- file under server/data/uploads
   created_at  INTEGER NOT NULL
 );
 
+-- ---------- complaints ----------
 CREATE TABLE IF NOT EXISTS complaints (
   id                TEXT PRIMARY KEY,      -- KT-MMDD-NNNN
   user_id           TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -109,28 +110,35 @@ CREATE TABLE IF NOT EXISTS complaints (
   street            TEXT NOT NULL DEFAULT '',
   spot_id           TEXT REFERENCES spots(id) ON DELETE SET NULL,
   details           TEXT NOT NULL DEFAULT '',
-  details_key       TEXT,                  -- translatable text, e.g. missed_auto_detail
+  details_key       TEXT,
   details_vars_json TEXT,
-  who               TEXT NOT NULL DEFAULT '',   -- unknown | house | vehicle | collector | sweeper | official
+  who               TEXT NOT NULL DEFAULT '',
   proof             TEXT CHECK (proof IN ('photo', 'video')),
-  ai_json           TEXT,                  -- AI photo check: {summary, types, severity}
+  ai_json           TEXT,
   step              INTEGER NOT NULL DEFAULT 0 CHECK (step BETWEEN 0 AND 3),
+  lat               REAL,                  -- from the citizen's GPS, home pin or the place
+  lng               REAL,
+  map_x             REAL, map_y REAL,
+  assignee          TEXT,                  -- staff member handling it
+  assignee_name     TEXT NOT NULL DEFAULT '',
+  filed_by          TEXT NOT NULL DEFAULT 'citizen' CHECK (filed_by IN ('citizen', 'agent', 'system')),
   filed_at          INTEGER NOT NULL,
   updated_at        INTEGER NOT NULL,
-  resolved_at       INTEGER,               -- starts the 7-day clean check
-  is_demo           INTEGER NOT NULL DEFAULT 0,
-  map_x             REAL,
-  map_y             REAL
+  resolved_at       INTEGER,
+  is_demo           INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS complaints_user ON complaints(user_id, filed_at);
 CREATE INDEX IF NOT EXISTS complaints_filed ON complaints(filed_at);
 
-CREATE TABLE IF NOT EXISTS complaint_events (   -- the tracker timeline
+CREATE TABLE IF NOT EXISTS complaint_events (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   complaint_id  TEXT NOT NULL REFERENCES complaints(id) ON DELETE CASCADE,
   step          INTEGER NOT NULL CHECK (step BETWEEN 0 AND 3),
   at            INTEGER NOT NULL,
   actor         TEXT NOT NULL CHECK (actor IN ('citizen', 'staff', 'system')),
+  staff_id      TEXT,
+  staff_name    TEXT NOT NULL DEFAULT '',
+  photo_id      TEXT,                      -- e.g. a marshal's "cleaned" photo
   note          TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS complaint_events_c ON complaint_events(complaint_id, at);
@@ -139,7 +147,7 @@ CREATE TABLE IF NOT EXISTS evidence (      -- officials only: never sent to the 
   complaint_id  TEXT PRIMARY KEY REFERENCES complaints(id) ON DELETE CASCADE,
   user_id       TEXT NOT NULL,
   who           TEXT NOT NULL DEFAULT '',
-  who_id        TEXT NOT NULL DEFAULT '',  -- house number, vehicle number or staff ID given by the citizen
+  who_id        TEXT NOT NULL DEFAULT '',
   photo_id      TEXT REFERENCES photos(id) ON DELETE SET NULL,
   is_video      INTEGER NOT NULL DEFAULT 0,
   created_at    INTEGER NOT NULL
@@ -148,16 +156,16 @@ CREATE TABLE IF NOT EXISTS evidence (      -- officials only: never sent to the 
 -- ---------- "the auto didn't come" ----------
 CREATE TABLE IF NOT EXISTS missed_reports (
   id          TEXT PRIMARY KEY,
-  day         TEXT NOT NULL,               -- YYYY-MM-DD
+  day         TEXT NOT NULL,
   street      TEXT NOT NULL,
   street_key  TEXT NOT NULL,
   user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   at          INTEGER NOT NULL,
-  simulated   INTEGER NOT NULL DEFAULT 0   -- demo button: "add a neighbour's report"
+  simulated   INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS missed_day_street ON missed_reports(day, street_key);
 
-CREATE TABLE IF NOT EXISTS missed_alerts ( -- one contractor alert per street per day (3 homes)
+CREATE TABLE IF NOT EXISTS missed_alerts (
   day           TEXT NOT NULL,
   street_key    TEXT NOT NULL,
   street        TEXT NOT NULL,
@@ -166,30 +174,55 @@ CREATE TABLE IF NOT EXISTS missed_alerts ( -- one contractor alert per street pe
   PRIMARY KEY (day, street_key)
 );
 
--- ---------- collection vehicles ----------
+-- ---------- fleet, routes and live tracking ----------
 CREATE TABLE IF NOT EXISTS vehicles (
-  vehicle_no    TEXT PRIMARY KEY,
-  kind          TEXT NOT NULL CHECK (kind IN ('auto', 'truck')),
-  driver_name   TEXT NOT NULL,
-  driver_phone  TEXT
+  vehicle_no       TEXT PRIMARY KEY,
+  kind             TEXT NOT NULL CHECK (kind IN ('auto', 'truck')),
+  driver_name      TEXT NOT NULL DEFAULT '',
+  driver_phone     TEXT NOT NULL DEFAULT '',
+  route_id         TEXT,
+  pickups          INTEGER NOT NULL DEFAULT 0,  -- used for home pickups
+  status           TEXT NOT NULL DEFAULT 'ok' CHECK (status IN ('ok', 'broken', 'spare', 'off')),
+  pos_json         TEXT,                        -- latest GPS fix {lat, lng, at, speed, heading, acc}
+  broken_at        INTEGER,
+  broken_pos_json  TEXT,
+  note             TEXT NOT NULL DEFAULT '',
+  updated_at       INTEGER NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS route_runs (    -- today's door-to-door route
-  day           TEXT PRIMARY KEY,
-  vehicle_no    TEXT NOT NULL,
-  driver        TEXT NOT NULL,
-  started_at    INTEGER NOT NULL,
-  duration_ms   INTEGER NOT NULL,
-  started_by    TEXT NOT NULL CHECK (started_by IN ('citizen', 'staff', 'gps'))
+CREATE TABLE IF NOT EXISTS routes (        -- collection routes ("areas"): streets, the vehicle on it, its path on the map
+  id            TEXT PRIMARY KEY,
+  name          TEXT NOT NULL,
+  streets_json  TEXT NOT NULL DEFAULT '[]',
+  vehicle_no    TEXT REFERENCES vehicles(vehicle_no) ON DELETE SET NULL,
+  color         TEXT NOT NULL DEFAULT '#0B7A47',
+  path_json     TEXT NOT NULL DEFAULT '[]', -- [[lat, lng], ...]
+  path_xy_json  TEXT NOT NULL DEFAULT '[]', -- the same path on the drawn map
+  active        INTEGER NOT NULL DEFAULT 1,
+  updated_at    INTEGER NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS vehicle_positions (  -- live GPS feed (from BSWML trackers in production)
+CREATE TABLE IF NOT EXISTS runs (          -- one collection run per route per day
+  day            TEXT NOT NULL,
+  route_id       TEXT NOT NULL,
+  vehicle_no     TEXT,
+  driver_id      TEXT,
+  started_at     INTEGER NOT NULL,
+  ended_at       INTEGER,
+  source         TEXT NOT NULL CHECK (source IN ('gps', 'sim')),
+  replaced_from  TEXT,                     -- the vehicle that broke down, when a replacement took over
+  PRIMARY KEY (day, route_id)
+);
+
+CREATE TABLE IF NOT EXISTS vehicle_positions (  -- GPS trail from drivers' phones (and later, BSWML trackers)
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  vehicle_no    TEXT NOT NULL REFERENCES vehicles(vehicle_no),
+  vehicle_no    TEXT NOT NULL,
   at            INTEGER NOT NULL,
   lat           REAL NOT NULL,
   lng           REAL NOT NULL,
-  speed_kmh     REAL
+  speed_kmh     REAL,
+  heading       REAL,
+  accuracy_m    REAL
 );
 CREATE INDEX IF NOT EXISTS vehicle_positions_v ON vehicle_positions(vehicle_no, at);
 
@@ -198,7 +231,7 @@ CREATE TABLE IF NOT EXISTS pickups (
   id              TEXT PRIMARY KEY,        -- PU-NNNN
   user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   waste_type      TEXT NOT NULL CHECK (waste_type IN ('wet', 'dry', 'garden', 'bulky')),
-  ai_type         TEXT,                    -- what the AI saw in the photo
+  ai_type         TEXT,
   est_kg          REAL NOT NULL,
   est_min_kg      REAL NOT NULL,
   est_max_kg      REAL NOT NULL,
@@ -210,19 +243,19 @@ CREATE TABLE IF NOT EXISTS pickups (
   ai_vehicle      TEXT,
   slot            TEXT NOT NULL CHECK (slot IN ('now', 'eve', 'tmr')),
   address         TEXT NOT NULL,
+  home_lat        REAL, home_lng REAL,
   contact_name    TEXT,
   contact_phone   TEXT,
-  price_estimate  INTEGER NOT NULL,        -- Rs 20 for each kg short of 7 kg; free from 7 kg
-  otp             TEXT NOT NULL,           -- shown to the driver at handover
+  price_estimate  INTEGER NOT NULL,
+  otp             TEXT NOT NULL,
   status          TEXT NOT NULL CHECK (status IN ('finding', 'scheduled', 'onway', 'arrived', 'done', 'cancelled')),
+  vehicle_no      TEXT,
+  driver_id       TEXT,
   driver_json     TEXT,
   assigned_by     TEXT,
   created_at      INTEGER NOT NULL,
-  onway_at        INTEGER,
-  arrived_at      INTEGER,
-  done_at         INTEGER,
-  cancelled_at    INTEGER,
-  final_kg        REAL,                    -- weighed by the driver
+  onway_at        INTEGER, arrived_at INTEGER, done_at INTEGER, cancelled_at INTEGER,
+  final_kg        REAL,
   final_price     INTEGER,
   photo_id        TEXT REFERENCES photos(id) ON DELETE SET NULL
 );
@@ -230,39 +263,28 @@ CREATE INDEX IF NOT EXISTS pickups_user ON pickups(user_id, created_at);
 CREATE INDEX IF NOT EXISTS pickups_status ON pickups(status);
 
 -- ---------- recyclables ----------
-CREATE TABLE IF NOT EXISTS recycle_rates (
-  material      TEXT PRIMARY KEY,          -- news, card, pet, hard, alu, books
-  rate_per_kg   INTEGER NOT NULL,
-  updated_at    INTEGER NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS recyclable_sales (
-  id            TEXT PRIMARY KEY,          -- SL-NNNN
+  id            TEXT PRIMARY KEY,
   user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  items_json    TEXT NOT NULL,             -- kg per material
+  items_json    TEXT NOT NULL,
   kg            REAL NOT NULL,
   amount        INTEGER NOT NULL,
   slot_at       INTEGER NOT NULL,
   status        TEXT NOT NULL CHECK (status IN ('booked', 'collected', 'paid')),
-  contact_name  TEXT,
-  contact_phone TEXT,
-  address       TEXT,
+  contact_name  TEXT, contact_phone TEXT, address TEXT,
   created_at    INTEGER NOT NULL,
-  collected_at  INTEGER,
-  paid_at       INTEGER,
-  final_kg      REAL,
-  final_amount  INTEGER,
-  is_demo       INTEGER NOT NULL DEFAULT 0  -- sample history for a new demo citizen
+  collected_at  INTEGER, paid_at INTEGER,
+  collected_by  TEXT,
+  final_kg      REAL, final_amount INTEGER,
+  is_demo       INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS sales_user ON recyclable_sales(user_id, created_at);
 
 -- ---------- call-backs ----------
 CREATE TABLE IF NOT EXISTS callbacks (
-  id            TEXT PRIMARY KEY,          -- KT-CB-NNNN
+  id            TEXT PRIMARY KEY,
   user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  contact_name  TEXT,
-  contact_phone TEXT,
-  street        TEXT,
+  contact_name  TEXT, contact_phone TEXT, street TEXT,
   message       TEXT NOT NULL,
   category      TEXT NOT NULL CHECK (category IN ('missed', 'dumping', 'staff', 'billing', 'app', 'other')),
   urgency       TEXT NOT NULL CHECK (urgency IN ('low', 'medium', 'high')),
@@ -271,16 +293,17 @@ CREATE TABLE IF NOT EXISTS callbacks (
   advice        TEXT NOT NULL DEFAULT '',
   ai_triaged    INTEGER NOT NULL DEFAULT 0,
   status        TEXT NOT NULL CHECK (status IN ('open', 'called', 'closed')),
+  handled_by    TEXT,
   note          TEXT NOT NULL DEFAULT '',
   created_at    INTEGER NOT NULL,
   closed_at     INTEGER
 );
 
--- ---------- notifications (app, SMS, call) ----------
+-- ---------- notifications and notices ----------
 CREATE TABLE IF NOT EXISTS notifications (
   id          TEXT PRIMARY KEY,
   user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  title_key   TEXT NOT NULL,               -- translated in the app (English, Hindi, Kannada)
+  title_key   TEXT NOT NULL,
   body_key    TEXT NOT NULL,
   vars_json   TEXT NOT NULL DEFAULT '{}',
   channel     TEXT NOT NULL CHECK (channel IN ('app', 'sms', 'call')),
@@ -292,13 +315,25 @@ CREATE TABLE IF NOT EXISTS notifications (
 CREATE INDEX IF NOT EXISTS notifications_user ON notifications(user_id, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS notifications_dedupe ON notifications(user_id, dedupe_key) WHERE dedupe_key IS NOT NULL;
 
--- ---------- AI usage (rate limits and audit) ----------
+CREATE TABLE IF NOT EXISTS notices (       -- messages staff sent to a route's citizens
+  id          TEXT PRIMARY KEY,
+  route_id    TEXT,
+  route_name  TEXT NOT NULL DEFAULT '',
+  message     TEXT NOT NULL,
+  sent_by     TEXT NOT NULL,
+  sent_to     INTEGER NOT NULL DEFAULT 0,
+  at          INTEGER NOT NULL
+);
+
+-- ---------- AI usage ----------
 CREATE TABLE IF NOT EXISTS ai_requests (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  kind        TEXT NOT NULL,               -- photo | weigh | spot | callback | chat
+  kind        TEXT NOT NULL,
   subject_id  TEXT,
   at          INTEGER NOT NULL,
   ok          INTEGER NOT NULL,
   ms          INTEGER
 );
 CREATE INDEX IF NOT EXISTS ai_requests_at ON ai_requests(at);
+
+PRAGMA user_version = 2;

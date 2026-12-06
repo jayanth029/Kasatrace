@@ -1,7 +1,8 @@
-/* KasaTrace self-hosted server.
+/* KasaTrace server.
    Node.js 22.13+ only, no npm packages: node:http + node:sqlite.
    Start with:  npm start   (or: node server/index.js)
-   Then open http://localhost:8080 for the citizen app and http://localhost:8080/#staff for the staff panel. */
+   Citizens: http://localhost:8080      Staff: http://localhost:8080/#staff
+   Share it with phones over a free public link:  cloudflared tunnel --url http://localhost:8080 */
 'use strict';
 process.env.TZ = process.env.TZ || 'Asia/Kolkata';   // days, routes and "today" follow Bengaluru time
 const http = require('node:http');
@@ -22,16 +23,15 @@ const CFG = {
   host: process.env.HOST || '0.0.0.0',
   dbFile: process.env.KT_DB_FILE || path.join(__dirname, 'data', 'kasatrace.db'),
   uploads: process.env.KT_UPLOADS || path.join(__dirname, 'data', 'uploads'),
-  demo: process.env.KT_DEMO !== 'off',
-  otp: process.env.KT_DEMO_OTP || '1234',
-  staffId: process.env.KT_STAFF_ID || SEED.STAFF[0].id,
-  staffPin: process.env.KT_STAFF_PIN || SEED.STAFF[0].pin,
+  otp: process.env.KT_OTP || process.env.KT_DEMO_OTP || '1234',
+  staffPin: process.env.KT_STAFF_PIN || '',
   aiKey: process.env.ANTHROPIC_API_KEY || '',
   aiModel: process.env.KT_AI_MODEL || 'claude-sonnet-5-5',
   aiBase: process.env.KT_AI_BASE_URL || 'https://api.anthropic.com',
   aiPerHour: +(process.env.KT_AI_PER_HOUR || 60),
   secure: process.env.KT_SECURE_COOKIES === 'on'
 };
+if (CFG.staffPin) SEED.STAFF[0].pin = CFG.staffPin;   // the first officer's PIN, used only when the database is new
 
 function loadEnv(file){
   if (!fs.existsSync(file)) return;
@@ -41,48 +41,52 @@ function loadEnv(file){
   }
 }
 
+/* ---------- PINs: scrypt with a random salt ---------- */
+const pins = {
+  async hash(pin){ const salt = crypto.randomBytes(12).toString('hex'); return 'scrypt:' + salt + ':' + crypto.scryptSync(String(pin), salt, 32).toString('hex'); },
+  async check(pin, stored){
+    const [kind, salt, h] = String(stored || '').split(':');
+    if (kind !== 'scrypt' || !salt || !h) return false;
+    const a = Buffer.from(h, 'hex'), b = crypto.scryptSync(String(pin), salt, 32);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+};
+
 /* ---------- storage, service, AI ---------- */
 const store = openStore({file: CFG.dbFile, uploads: CFG.uploads});
 const hub = createHub();
-const svc = createService(store, {demo: CFG.demo, emit: (topic, p) => hub.publish(topic, p || {})});
+const svc = createService(store, {pins, emit: (topic, p) => hub.publish(topic, p || {})});
 const ai = createAI({apiKey: CFG.aiKey, model: CFG.aiModel, baseUrl: CFG.aiBase});
-
 const sha = s => crypto.createHash('sha256').update(String(s)).digest('hex');
-function pinHash(pin, salt){ salt = salt || crypto.randomBytes(12).toString('hex'); return salt + ':' + crypto.scryptSync(String(pin), salt, 32).toString('hex'); }
-function pinOk(pin, stored){
-  const [salt, h] = String(stored || '').split(':'); if (!salt || !h) return false;
-  const a = Buffer.from(h, 'hex'), b = crypto.scryptSync(String(pin), salt, 32);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
-(function seedStaff(){
-  const s = store.staffGet(CFG.staffId);
-  if (!s || !pinOk(CFG.staffPin, s.pin_hash)) store.staffPut({id: CFG.staffId, name: SEED.STAFF[0].name, role: 'officer', pinHash: pinHash(CFG.staffPin)});
-})();
 
-/* ---------- live updates (Server-Sent Events) ---------- */
+/* ---------- live updates: Server-Sent Events, plus a change feed for links that buffer streams ---------- */
 function createHub(){
   const clients = new Set();
-  const PUBLIC = ['route', 'spots', 'map', 'missed'];
+  const PUBLIC = ['route', 'spots', 'map', 'missed', 'fleet'];
+  const log = []; let seq = 0;
   setInterval(() => { for (const c of clients) c.res.write(': ping\n\n'); }, 25000).unref();
+  const relevant = (e, who) => who.staff || PUBLIC.includes(e.topic) || (e.uid && e.uid === who.uid);
   return {
     add(res, who){ const c = {res, who}; clients.add(c); return () => clients.delete(c); },
     publish(topic, p){
-      const msg = 'data: ' + JSON.stringify({topic, uid: p.uid || null}) + '\n\n';
-      for (const c of clients){
-        if (c.who.staff || PUBLIC.includes(topic) || (p.uid && p.uid === c.who.uid)) c.res.write(msg);
-      }
+      const e = {seq: ++seq, topic, uid: p.uid || null};
+      log.push(e); if (log.length > 500) log.shift();
+      const msg = 'data: ' + JSON.stringify({topic, uid: e.uid, seq: e.seq}) + '\n\n';
+      for (const c of clients) if (relevant(e, c.who)) c.res.write(msg);
     },
+    since(n, who){ return {seq, topics: [...new Set(log.filter(e => e.seq > n && relevant(e, who)).map(e => e.topic))]}; },
     size: () => clients.size
   };
 }
 
 /* ---------- HTTP helpers ---------- */
+const TILES = 'https://tile.openstreetmap.org https://*.tile.openstreetmap.org';
 const SEC_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'same-origin',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
   'X-Frame-Options': 'SAMEORIGIN',
   'Permissions-Policy': 'camera=(self), microphone=(self), geolocation=(self)',
-  'Content-Security-Policy': "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'"
+  'Content-Security-Policy': `default-src 'self'; img-src 'self' blob: data: ${TILES}; media-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'self'`
 };
 function send(res, status, body, headers){
   const h = Object.assign({}, SEC_HEADERS, headers || {});
@@ -90,8 +94,9 @@ function send(res, status, body, headers){
   res.writeHead(status, h); res.end(body);
 }
 function cookies(req){ const o = {}; String(req.headers.cookie || '').split(';').forEach(p => { const i = p.indexOf('='); if (i > 0) o[p.slice(0, i).trim()] = decodeURIComponent(p.slice(i + 1).trim()); }); return o; }
-function setCookie(res, name, value, maxAgeSec){
-  const c = `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}` + (CFG.secure ? '; Secure' : '');
+function setCookie(req, res, name, value, maxAgeSec){
+  const secure = CFG.secure || String(req.headers['x-forwarded-proto'] || '').includes('https');
+  const c = `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}` + (secure ? '; Secure' : '');
   const prev = res.getHeader('Set-Cookie'); res.setHeader('Set-Cookie', prev ? [].concat(prev, c) : c);
 }
 function readBody(req, limit){
@@ -104,11 +109,16 @@ function readBody(req, limit){
 }
 const SESSION_DAYS = 30;
 function citizenOf(req){ const t = cookies(req).kt_citizen; if (!t) return null; const s = store.sessionGet(sha(t), 'citizen'); return s ? {uid: s.subject_id, token: t} : null; }
-function staffOf(req){ const t = cookies(req).kt_staff; if (!t) return null; const s = store.sessionGet(sha(t), 'staff'); return s ? {staffId: s.subject_id, token: t} : null; }
-function newSession(res, kind, subject){
+async function staffOf(req){
+  const t = cookies(req).kt_staff; if (!t) return null;
+  const s = store.sessionGet(sha(t), 'staff'); if (!s) return null;
+  const who = await store.getStaff(s.subject_id);
+  return who && who.active ? {staffId: who.id, role: who.role, token: t} : null;
+}
+function newSession(req, res, kind, subject){
   const token = crypto.randomBytes(32).toString('base64url');
   store.sessionPut(sha(token), kind, subject, SESSION_DAYS * 86400000);
-  setCookie(res, kind === 'staff' ? 'kt_staff' : 'kt_citizen', token, SESSION_DAYS * 86400);
+  setCookie(req, res, kind === 'staff' ? 'kt_staff' : 'kt_citizen', token, SESSION_DAYS * 86400);
 }
 function aiGate(subject){
   if (!ai.enabled) throw new KTError('na', 'AI is not set up on this server.', 503);
@@ -119,15 +129,14 @@ function aiGate(subject){
 const routes = [];
 const route = (method, pattern, auth, fn) => routes.push({method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), auth, fn});
 
-route('GET', '/api/health', null, async () => ({app: 'kasatrace', ok: true, version: 2, mode: 'server', db: 'sqlite', ai: ai.enabled, model: ai.enabled ? ai.model : null, demo: CFG.demo}));
+route('GET', '/api/health', null, async () => ({app: 'kasatrace', ok: true, version: 3, mode: 'server', db: 'sqlite', ai: ai.enabled, model: ai.enabled ? ai.model : null}));
 
-/* citizen login: demo OTP, no SMS is sent */
+/* citizen login (code 1234 until an SMS provider is connected) */
 route('POST', '/api/auth/otp', null, async (b) => {
   const phone = String(b.phone || '').replace(/\D/g, '').slice(-10);
   if (phone.length !== 10) throw new KTError('phone', 'Enter a 10-digit mobile number.');
   store.otpPut(phone, sha(phone + ':' + CFG.otp), Date.now() + 10 * 60000);
-  console.log(`[otp] demo code for ${phone.slice(0, 2)}******${phone.slice(-2)} is ${CFG.otp} (no SMS sent)`);
-  return {sent: true, demo: true};
+  return {sent: true};
 });
 route('POST', '/api/auth/verify', null, async (b, req, res) => {
   const phone = String(b.phone || '').replace(/\D/g, '').slice(-10), otp = String(b.otp || '').trim();
@@ -137,24 +146,24 @@ route('POST', '/api/auth/verify', null, async (b, req, res) => {
   if (sha(phone + ':' + otp) !== row.code_hash){ store.otpTry(phone); throw new KTError('otp_wrong', 'That code is not right.'); }
   store.otpDel(phone);
   const r = await svc.signIn({phone});
-  newSession(res, 'citizen', r.user.id);
+  newSession(req, res, 'citizen', r.user.id);
   return r;
 });
 route('POST', '/api/auth/logout', null, async (b, req, res) => {
   const c = citizenOf(req); if (c) store.sessionDel(sha(c.token));
-  setCookie(res, 'kt_citizen', '', 0);
+  setCookie(req, res, 'kt_citizen', '', 0);
   return {ok: true};
 });
 
 /* citizen API */
 const C = (method, pattern, fn) => route(method, pattern, 'citizen', fn);
 C('GET', '/api/me/bootstrap', (b, req, res, ctx) => svc.bootstrap(ctx));
+C('GET', '/api/me/track', (b, req, res, ctx) => svc.myTracking(ctx));
 C('PATCH', '/api/me', (b, req, res, ctx) => svc.saveProfile(ctx, b));
 C('PATCH', '/api/me/prefs', (b, req, res, ctx) => svc.savePrefs(ctx, b));
-C('POST', '/api/me/reset-demo', (b, req, res, ctx) => svc.resetMyDemo(ctx));
+C('POST', '/api/me/verify', (b, req, res, ctx) => svc.submitVerification(ctx, b));
 C('POST', '/api/complaints', (b, req, res, ctx) => svc.fileComplaint(ctx, b));
 C('POST', '/api/missed', (b, req, res, ctx) => svc.reportMissed(ctx, b));
-C('POST', '/api/route/start', (b, req, res, ctx) => svc.startRoute(ctx));
 C('POST', '/api/notifications', (b, req, res, ctx) => svc.addNotif(ctx, b));
 C('POST', '/api/notifications/read', (b, req, res, ctx) => svc.markNotifsRead(ctx));
 C('POST', '/api/pickups', (b, req, res, ctx) => svc.bookPickup(ctx, b));
@@ -180,26 +189,52 @@ route('POST', '/api/ai/:kind', 'any', async (b, req, res, ctx, p) => {
 
 /* staff */
 route('POST', '/api/staff/login', null, async (b, req, res) => {
-  const s = store.staffGet(String(b.id || '').trim().toLowerCase());
-  if (!s || !pinOk(String(b.pin || ''), s.pin_hash)){ await new Promise(r => setTimeout(r, 400)); throw new KTError('login', 'Wrong staff ID or PIN.', 401); }
-  newSession(res, 'staff', s.id);
-  return {staff: {id: s.id, name: s.name, role: s.role}};
+  let s;
+  try { s = await svc.staffSignIn({id: b.id, pin: b.pin}); }
+  catch (e) { await new Promise(r => setTimeout(r, 400)); throw e; }
+  newSession(req, res, 'staff', s.id);
+  return {staff: s};
 });
-route('POST', '/api/staff/logout', null, async (b, req, res) => { const s = staffOf(req); if (s) store.sessionDel(sha(s.token)); setCookie(res, 'kt_staff', '', 0); return {ok: true}; });
+route('POST', '/api/staff/logout', null, async (b, req, res) => { const s = await staffOf(req); if (s) store.sessionDel(sha(s.token)); setCookie(req, res, 'kt_staff', '', 0); return {ok: true}; });
 const S = (method, pattern, fn) => route(method, pattern, 'staff', fn);
-S('GET', '/api/staff/me', (b, req, res, ctx) => { const s = store.staffGet(ctx.staffId); return {staff: {id: s.id, name: s.name, role: s.role}}; });
+const withId = (b, p) => Object.assign({}, b, p);
+S('GET', '/api/staff/me', (b, req, res, ctx) => svc.staffMe(ctx).then(staff => ({staff})));
+S('POST', '/api/staff/me/pin', (b, req, res, ctx) => svc.staffChangePin(ctx, b));
 S('GET', '/api/staff/snapshot', (b, req, res, ctx) => svc.staffSnapshot(ctx));
-S('GET', '/api/staff/complaints/:id/evidence', (b, req, res, ctx, p) => svc.staffEvidence(ctx, {id: p.id}));
-S('POST', '/api/staff/complaints/:id/step', (b, req, res, ctx, p) => svc.staffSetStep(ctx, Object.assign({}, b, {id: p.id})));
-S('POST', '/api/staff/spots/:id', (b, req, res, ctx, p) => svc.staffSetSpot(ctx, Object.assign({}, b, {id: p.id})));
-S('POST', '/api/staff/pickups/:id/:action', (b, req, res, ctx, p) => svc.staffPickup(ctx, Object.assign({}, b, {id: p.id, action: p.action})));
-S('POST', '/api/staff/sales/:id/:action', (b, req, res, ctx, p) => svc.staffSale(ctx, Object.assign({}, b, {id: p.id, action: p.action})));
-S('POST', '/api/staff/callbacks/:id/close', (b, req, res, ctx, p) => svc.staffCallback(ctx, Object.assign({}, b, {id: p.id})));
-S('POST', '/api/staff/route/start', (b, req, res, ctx) => svc.startRoute(ctx));
-S('POST', '/api/staff/reset-demo', (b, req, res, ctx) => svc.staffResetDemo(ctx, b));
+S('GET', '/api/staff/fleet', (b, req, res, ctx) => svc.staffFleet(ctx));
+S('GET', '/api/staff/citizens', (b, req, res, ctx) => svc.staffCitizens(ctx, {q: req.query.get('q') || '', status: req.query.get('status') || ''}));
+S('GET', '/api/staff/citizens/:uid/id-photo', (b, req, res, ctx, p) => svc.staffIdPhoto(ctx, p));
+S('POST', '/api/staff/citizens/:uid/verify', (b, req, res, ctx, p) => svc.staffVerify(ctx, withId(b, p)));
+S('GET', '/api/staff/complaints/:id/evidence', (b, req, res, ctx, p) => svc.staffEvidence(ctx, p));
+S('POST', '/api/staff/complaints', (b, req, res, ctx) => svc.staffFileForCaller(ctx, b));
+S('POST', '/api/staff/complaints/:id/step', (b, req, res, ctx, p) => svc.staffSetStep(ctx, withId(b, p)));
+S('POST', '/api/staff/complaints/:id/assign', (b, req, res, ctx, p) => svc.staffAssign(ctx, withId(b, p)));
+S('POST', '/api/staff/spots', (b, req, res, ctx) => svc.staffSaveSpot(ctx, b));
+S('PUT', '/api/staff/spots/:id', (b, req, res, ctx, p) => svc.staffSaveSpot(ctx, withId(b, p)));
+S('DELETE', '/api/staff/spots/:id', (b, req, res, ctx, p) => svc.staffDeleteSpot(ctx, p));
+S('POST', '/api/staff/spots/:id', (b, req, res, ctx, p) => svc.staffSetSpot(ctx, withId(b, p)));
+S('POST', '/api/staff/pickups/:id/:action', (b, req, res, ctx, p) => svc.staffPickup(ctx, withId(b, p)));
+S('POST', '/api/staff/sales/:id/:action', (b, req, res, ctx, p) => svc.staffSale(ctx, withId(b, p)));
+S('POST', '/api/staff/callbacks/:id/close', (b, req, res, ctx, p) => svc.staffCallback(ctx, withId(b, p)));
+S('POST', '/api/staff/vehicles', (b, req, res, ctx) => svc.staffSaveVehicle(ctx, b));
+S('DELETE', '/api/staff/vehicles/:vehicleNo', (b, req, res, ctx, p) => svc.staffDeleteVehicle(ctx, p));
+S('POST', '/api/staff/vehicles/:vehicleNo/status', (b, req, res, ctx, p) => svc.staffVehicleStatus(ctx, withId(b, p)));
+S('POST', '/api/staff/routes', (b, req, res, ctx) => svc.staffSaveRoute(ctx, b));
+S('DELETE', '/api/staff/routes/:id', (b, req, res, ctx, p) => svc.staffDeleteRoute(ctx, p));
+S('POST', '/api/staff/routes/:routeId/vehicle', (b, req, res, ctx, p) => svc.staffReplaceVehicle(ctx, withId(b, p)));
+S('POST', '/api/staff/routes/:routeId/trail', (b, req, res, ctx, p) => svc.staffTrailToPath(ctx, p));
+S('POST', '/api/staff/gps', (b, req, res, ctx) => svc.driverGps(ctx, b));
+S('POST', '/api/staff/run/:action', (b, req, res, ctx, p) => svc.driverRun(ctx, p));
+S('POST', '/api/staff/staff', (b, req, res, ctx) => svc.staffSaveStaff(ctx, b));
+S('POST', '/api/staff/notices', (b, req, res, ctx) => svc.staffNotice(ctx, b));
+S('POST', '/api/staff/settings', (b, req, res, ctx) => svc.staffSettings(ctx, b));
+S('POST', '/api/staff/rates', (b, req, res, ctx) => svc.staffRates(ctx, b));
+S('POST', '/api/staff/reset', (b, req, res, ctx) => svc.staffResetData(ctx, b));
 S('GET', '/api/staff/photos/:id', (b, req, res, ctx, p) => {
   const f = store.photoFile(p.id);
   if (!f || !fs.existsSync(f.file)) throw new KTError('not_found', 'Photo not found.', 404);
+  if (f.kind === 'id' && !['officer', 'agent'].includes(ctx.role)) throw new KTError('role', 'Only officers and call-centre agents see ID proofs.', 403);
+  if (ctx.role === 'driver' && f.kind !== 'pickup') throw new KTError('role', 'Not available to drivers.', 403);
   send(res, 200, fs.readFileSync(f.file), {'Content-Type': f.mime, 'Cache-Control': 'private, max-age=3600'});
   return undefined;
 });
@@ -213,8 +248,9 @@ route('GET', '/api/stream', 'any', async (b, req, res, ctx) => {
   req.on('close', off);
   return undefined;
 });
+route('GET', '/api/changes', 'any', async (b, req, res, ctx) => hub.since(+(req.query.get('since') || 0), {uid: ctx.uid || null, staff: !!ctx.staff}));
 
-/* ---------- static files (the app itself) ---------- */
+/* ---------- static files (the website itself) ---------- */
 const STATIC = new Map();
 (function indexStatic(){
   const types = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webmanifest': 'application/manifest+json'};
@@ -226,6 +262,7 @@ const STATIC = new Map();
 async function handle(req, res){
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
+  req.query = url.searchParams;
   if (!p.startsWith('/api/')){
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed');
     if (p === '/admin' || p === '/staff') return send(res, 302, '', {Location: '/#staff'});
@@ -239,16 +276,16 @@ async function handle(req, res){
     try {
       const ctx = {};
       if (r.auth){
-        const c = citizenOf(req), s = staffOf(req);
+        const c = citizenOf(req), s = await staffOf(req);
         if (c) ctx.uid = c.uid;
-        if (s){ ctx.staff = true; ctx.staffId = s.staffId; }
+        if (s){ ctx.staff = true; ctx.staffId = s.staffId; ctx.role = s.role; }
         if (r.auth === 'citizen' && !ctx.uid) throw new KTError('auth', 'Please log in.', 401);
-        if (r.auth === 'staff' && !ctx.staff) throw new KTError('staff_only', 'Staff login needed.', 401);
+        if (r.auth === 'staff'){ if (!ctx.staff) throw new KTError('staff_only', 'Staff login needed.', 401); delete ctx.uid; }
         if (r.auth === 'any' && !ctx.uid && !ctx.staff) throw new KTError('auth', 'Please log in.', 401);
       }
-      if (req.method !== 'GET' && !/^application\/json/.test(req.headers['content-type'] || '') && req.headers['content-length'] !== '0' && req.headers['content-length'] != null)
+      if (req.method !== 'GET' && req.method !== 'DELETE' && !/^application\/json/.test(req.headers['content-type'] || '') && req.headers['content-length'] !== '0' && req.headers['content-length'] != null)
         throw new KTError('content_type', 'Send JSON.', 415);
-      const body = req.method === 'GET' ? {} : await readBody(req, 8 * 1024 * 1024);
+      const body = req.method === 'GET' || req.method === 'DELETE' ? {} : await readBody(req, 10 * 1024 * 1024);
       const params = Object.assign({}, m.groups || {});
       Object.keys(params).forEach(k => { params[k] = decodeURIComponent(params[k]); });
       const out = await r.fn(body, req, res, ctx, params);
@@ -267,16 +304,17 @@ async function handle(req, res){
 /* ---------- start ---------- */
 async function start(){
   await svc.ensureSeeded();
-  setInterval(() => { svc.tick({}).catch(e => console.error('[tick]', e.message)); }, 1000).unref();
+  let ticking = false;
+  setInterval(() => { if (ticking) return; ticking = true; svc.tick({}).catch(e => console.error('[tick]', e.message)).finally(() => { ticking = false; }); }, 1500).unref();
   setInterval(() => store.sessionsPrune(), 3600000).unref();
   const server = http.createServer((req, res) => { handle(req, res).catch(e => { console.error(e); try { send(res, 500, {error: {code: 'server'}}); } catch (x) {} }); });
   server.listen(CFG.port, CFG.host, () => {
-    console.log(`KasaTrace server running`);
-    console.log(`  Citizen app:  http://localhost:${CFG.port}`);
-    console.log(`  Staff panel:  http://localhost:${CFG.port}/#staff   (staff ID "${CFG.staffId}", PIN ${CFG.staffPin === SEED.STAFF[0].pin ? CFG.staffPin : '(from KT_STAFF_PIN)'})`);
-    console.log(`  Database:     ${path.relative(ROOT, CFG.dbFile)} (SQLite)`);
-    console.log(`  AI:           ${ai.enabled ? 'on, model ' + ai.model : 'off (set ANTHROPIC_API_KEY in .env to turn it on)'}`);
-    console.log(`  Demo login:   any 10-digit number, OTP ${CFG.otp}`);
+    console.log(`KasaTrace is running`);
+    console.log(`  Citizens:   http://localhost:${CFG.port}`);
+    console.log(`  Staff:      http://localhost:${CFG.port}/#staff   (first login: staff ID "admin", PIN ${CFG.staffPin ? '(from KT_STAFF_PIN)' : '4321'}; change it after logging in)`);
+    console.log(`  Database:   ${path.relative(ROOT, CFG.dbFile)} (SQLite)`);
+    console.log(`  AI:         ${ai.enabled ? 'on, model ' + ai.model : 'off (set ANTHROPIC_API_KEY in .env to turn it on)'}`);
+    console.log(`  Phones:     run  cloudflared tunnel --url http://localhost:${CFG.port}  and share the https link it prints`);
   });
   const stop = () => { server.close(); store.close(); process.exit(0); };
   process.on('SIGINT', stop); process.on('SIGTERM', stop);

@@ -1,6 +1,7 @@
-/* Browser test: a citizen on a phone and a ward officer on the staff panel, against a fresh server.
+/* Browser test of the whole website against a fresh server: a citizen on a phone, and the ward officer,
+   a driver (sharing GPS), a call-centre agent and a marshal in the staff version, each in their own browser.
    Needs Playwright (npm i -D playwright && npx playwright install chromium).
-   Run: node --disable-warning=ExperimentalWarning tests/browser.test.js */
+   Run: npm run test:browser */
 'use strict';
 const path = require('node:path');
 const fs = require('node:fs');
@@ -13,10 +14,14 @@ process.env.KT_UPLOADS = path.join(TMP, 'up');
 process.env.PORT = String(18500 + Math.floor(Math.random() * 400));
 process.env.HOST = '127.0.0.1';
 process.env.ANTHROPIC_API_KEY = '';
+const SEED = require('../shared/seed.js');
+SEED.PICKUP_DISPATCH_MS = 800;     // quicker clocks for the test
+SEED.PICKUP_TRAVEL_MS = 5000;
 const server = require('../server/index.js');
 const BASE = 'http://127.0.0.1:' + process.env.PORT;
-const SHOTS = path.join(TMP, 'shots');
-fs.mkdirSync(SHOTS, {recursive: true});
+const SHOTS = path.join(TMP, 'shots'); fs.mkdirSync(SHOTS, {recursive: true});
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const HOME = {latitude: 12.9233, longitude: 77.5207};
 const wait = ms => new Promise(r => setTimeout(r, ms));
 let n = 0; const ok = m => console.log('  ok  ' + (++n) + '. ' + m);
 
@@ -25,204 +30,199 @@ let n = 0; const ok = m => console.log('  ok  ' + (++n) + '. ' + m);
   await wait(300);
   const browser = await pw.chromium.launch();
   const errors = [];
-  const phoneCtx = await browser.newContext({viewport: {width: 1280, height: 860}});
-  const staffCtx = await browser.newContext({viewport: {width: 1280, height: 900}});
-  const A = await phoneCtx.newPage(), S = await staffCtx.newPage();
-  for (const [nm, p] of [['citizen', A], ['staff', S]]){
-    p.on('pageerror', e => errors.push(nm + ' pageerror: ' + e.message));
-    p.on('console', m => { if (m.type() === 'error' && !/fonts\.(googleapis|gstatic)/.test(m.text()) && !/ERR_(NAME|CONNECTION|TUNNEL|INTERNET)/.test(m.text()) && !/status of 40[01]/.test(m.text())) errors.push(nm + ' console: ' + m.text()); });
+  async function page(name, opts){
+    const ctx = await browser.newContext(Object.assign({viewport: {width: 1280, height: 860}}, opts || {}));
+    const p = await ctx.newPage();
+    p.on('pageerror', e => errors.push(name + ' pageerror: ' + e.message));
+    p.on('console', m => { const t = m.text(); if (m.type() === 'error' && !/fonts\.(googleapis|gstatic)|tile\.openstreetmap|ERR_(NAME|CONNECTION|TUNNEL|INTERNET|PROXY|FAILED)|Failed to load resource|status of 40[01]/.test(t)) errors.push(name + ' console: ' + t); });
+    return p;
   }
-  const shot = async (p, name) => p.screenshot({path: path.join(SHOTS, name + '.png')});
-  const click = async (p, sel) => { await p.locator(sel).first().click(); await wait(250); };
+  const shot = (p, name) => p.screenshot({path: path.join(SHOTS, name + '.png')});
+  const click = async (p, sel) => { await p.locator(sel).first().click(); await wait(200); };
+  async function staffLogin(p, id, pin){
+    await p.goto(BASE + '/#staff');
+    await p.fill('[data-login="id"]', id); await p.fill('[data-login="pin"]', pin);
+    await click(p, 'form[data-sxform="login"] button[type="submit"]');
+    await p.waitForSelector('.sx-tabs');
+  }
+  async function addStaff(o, f){
+    await click(o, '.sx-tabs [data-v="team"]');
+    await o.fill('[data-sf="id"]', f.id); await o.fill('[data-sf="name"]', f.name);
+    await o.selectOption('[data-sf="role"]', f.role); await wait(150);
+    if (f.vehicleNo) await o.selectOption('[data-sf="vehicleNo"]', f.vehicleNo);
+    await o.fill('[data-sf="pin"]', f.pin);
+    await click(o, 'form[data-sxform="staff"] button[type="submit"]');
+    await o.waitForSelector('.sx-table >> text=' + f.name);
+  }
   try {
     console.log('Browser test on ' + BASE);
-    await A.goto(BASE + '/');
-    await A.waitForSelector('.lang');
-    await A.waitForFunction(() => document.getElementById('side-data').textContent.includes('server'));
-    ok('app opens; the side note says data is on the KasaTrace server');
+    /* the citizen */
+    const C = await page('citizen', {viewport: {width: 390, height: 844}, geolocation: HOME, permissions: ['geolocation']});
+    await C.goto(BASE + '/');
+    await C.waitForSelector('.lang');
+    await C.waitForFunction(() => document.documentElement.dataset.backend === 'server');
+    if (!(await C.isVisible('#sw-staff'))) throw new Error('the Citizen/Staff switch is missing');
+    ok('website opens on the KasaTrace server, full screen, with the Citizen / Staff switch');
 
-    await click(A, '[data-act="lang"][data-v="en"]');
-    await A.fill('#ph', '9845012345');
-    await click(A, '[data-act="login-send"]');
-    await A.waitForSelector('#otp');
-    await A.fill('#otp', '0000'); await click(A, '[data-act="login-verify"]');
-    await A.waitForSelector('.err');
-    await click(A, '[data-act="login-demo-code"]'); await click(A, '[data-act="login-verify"]');
-    await A.waitForSelector('[data-act="login-save"]');
-    await A.fill('#pn', 'Shantha');
-    await click(A, '[data-act="login-save"]');
-    await A.waitForSelector('.hello');
-    await A.waitForFunction(() => document.querySelectorAll('.crow').length >= 2);
-    await shot(A, '01-home');
-    ok('login with OTP (wrong code refused, 1234 accepted); home shows the 2 sample complaints from the database');
+    await click(C, '[data-act="lang"][data-v="en"]');
+    await C.fill('#ph', '9845012345'); await click(C, '[data-act="login-send"]');
+    await C.fill('#otp', '0000'); await click(C, '[data-act="login-verify"]');
+    await C.waitForSelector('.err');
+    await click(C, '[data-act="login-fill-code"]'); await click(C, '[data-act="login-verify"]');
+    await C.fill('#pn', 'Shantha'); await C.fill('#pa', '14, 3rd Cross, Ideal Homes');
+    await click(C, '[data-act="login-save"]');
+    await C.waitForSelector('#hero [data-v="verify"]');
+    if (await C.locator('.crow').count()) throw new Error('a new citizen should have no complaints');
+    await shot(C, '01-citizen-home-unverified');
+    ok('OTP login (wrong code refused, 1234 accepted); a new citizen starts empty and is asked to verify');
 
-    // file a report at a map spot
-    await click(A, '[data-act="tab"][data-v="map"]');
-    await A.waitForSelector('.pin');
-    await click(A, '.place[data-id="y1"]');
-    await A.waitForSelector('[data-act="spot-report"]');
-    await click(A, '[data-act="spot-report"]');
-    await A.waitForSelector('[data-act="rf-submit"]');
-    await A.fill('#rf-details', 'Six bags of mixed waste left at night');
-    await A.locator('[data-change="rf-confirm"]').check();
-    await click(A, '[data-act="rf-submit"]');
-    await A.waitForSelector('.done-card');
-    const cid = await A.locator('[data-act="open-c"]').first().getAttribute('data-id');
-    ok('report filed from the map spot "Corner near RR Nagar Metro": ' + cid);
+    await click(C, '.tabbar [data-v="report"]');
+    await click(C, '[data-act="rf-cat"][data-v="dumping"]');
+    await C.setInputFiles('input[data-change="rf-file"]', {name: 'heap.png', mimeType: 'image/png', buffer: PNG});
+    await click(C, '[data-act="rf-place"][data-v="gps"]');
+    await C.waitForSelector('#rf-locmsg .ic');
+    await C.fill('#rf-details', 'Bags dumped next to the transformer');
+    await C.check('input[data-change="rf-confirm"]');
+    await click(C, '[data-act="rf-submit"]');
+    await C.waitForSelector('.done-card');
+    const cid = (await C.textContent('.done-card p')).match(/KT-\d{4}-\d{4}/)[0];
+    ok('report from "My location now" with a photo: ' + cid);
 
-    // staff panel
-    await S.goto(BASE + '/#staff');
-    await S.waitForSelector('[data-login="pin"]');
-    await S.fill('[data-login="pin"]', '1111'); await S.click('button[type="submit"]');
-    await S.waitForSelector('.sx-err');
-    await S.fill('[data-login="pin"]', '4321'); await S.click('button[type="submit"]');
-    await S.waitForSelector('.sx-kpis');
-    await shot(S, '02-staff-overview');
-    ok('staff panel: wrong PIN refused, admin/4321 opens the overview');
+    await click(C, '.tabbar [data-v="home"]');
+    await click(C, '#hero [data-v="verify"]');
+    await click(C, '[data-act="vf-send"]');
+    await C.waitForSelector('.err');
+    await click(C, '[data-act="vf-type"][data-v="voter"]');
+    await C.setInputFiles('input[data-change="vf-file"]', {name: 'voter.png', mimeType: 'image/png', buffer: PNG});
+    await click(C, '[data-act="vf-loc"]');
+    await C.waitForSelector('#vf-locmsg .ic');
+    await shot(C, '02-citizen-verify');
+    await click(C, '[data-act="vf-send"]');
+    await C.waitForSelector('.done-ic.wait');
+    ok('home verification: proof type and photo required; sent with the GPS home pin; now waiting');
 
-    await click(S, '[data-sx="tab"][data-v="complaints"]');
-    const card = S.locator('.sx-card', {hasText: cid});
-    await card.waitFor();
-    await card.locator('[data-in^="note:"]').fill('Sent to Prakash M.');
-    await card.locator('[data-sx="step"]').click();
-    await S.waitForFunction(id => [...document.querySelectorAll('.sx-card')].some(c => c.textContent.includes(id) && c.textContent.includes('Start work')), cid);
-    ok('staff assigns the complaint to the ward officer');
+    /* the ward officer */
+    const O = await page('officer', {viewport: {width: 1366, height: 900}});
+    await O.goto(BASE + '/#staff');
+    await O.fill('[data-login="id"]', 'admin'); await O.fill('[data-login="pin"]', '0000');
+    await click(O, 'form[data-sxform="login"] button[type="submit"]');
+    await O.waitForSelector('.sx-err');
+    await O.fill('[data-login="pin"]', '4321');
+    await click(O, 'form[data-sxform="login"] button[type="submit"]');
+    await O.waitForSelector('[data-smap="live"]');
+    await shot(O, '03-officer-live');
+    ok('staff login: wrong PIN refused; the officer starts on the live fleet map');
 
-    // the citizen sees it live
-    await A.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Assigned/.test(t.textContent)), null, {timeout: 8000});
-    const toast = await A.locator('.toast', {hasText: 'Assigned'}).last().innerText();
-    await click(A, '[data-act="open-c"]');
-    await A.waitForFunction(() => /Assigned to ward officer/.test(document.querySelector('.tl').textContent));
-    await shot(A, '03-citizen-sees-update');
-    ok('citizen gets "' + toast.replace(/\s+/g, ' ') + '" live, and the tracker shows it');
+    await addStaff(O, {id: 'ravi', name: 'Ravi Kumar', role: 'driver', vehicleNo: 'KA 02 HF 2290', pin: '1111'});
+    await addStaff(O, {id: 'kiran', name: 'Kiran', role: 'driver', vehicleNo: 'KA 02 HF 4120', pin: '4444'});
+    await addStaff(O, {id: 'asha', name: 'Asha', role: 'agent', pin: '2222'});
+    await addStaff(O, {id: 'manju', name: 'Manju', role: 'marshal', pin: '3333'});
+    await shot(O, '04-officer-staff');
+    ok('officer adds two drivers (linked to vehicles), a call-centre agent and a marshal');
 
-    await card.locator('[data-sx="step"]').click();
-    await S.waitForFunction(id => [...document.querySelectorAll('.sx-card')].some(c => c.textContent.includes(id) && c.textContent.includes('Mark resolved')), cid);
-    await S.locator('.sx-card', {hasText: cid}).locator('[data-sx="step"]').click();
-    await click(S, '[data-sx="cf"][data-v="done"]');
-    await S.waitForFunction(id => [...document.querySelectorAll('.sx-card')].some(c => c.textContent.includes(id) && c.textContent.includes('7-day clean check')), cid);
-    await A.waitForFunction(() => /7-day clean check/.test(document.querySelector('.tl').textContent), null, {timeout: 8000});
-    ok('staff resolves it; the citizen\'s tracker moves to the 7-day clean check');
+    await click(O, '.sx-tabs [data-v="verify"]');
+    await click(O, '[data-sx="ver-open"]');
+    await O.waitForSelector('.sx-idph img');
+    await O.fill('[data-vr="street"]', '3rd Cross');
+    await shot(O, '05-officer-review');
+    await click(O, '[data-sx="ver-ok"]');
+    await O.waitForSelector('#sx-flash');
+    await C.waitForSelector('.done-card h2 >> text=Your home is verified', {timeout: 10000});
+    ok('officer opens the ID proof, keeps the home pin, sets the street and route; the citizen is verified live');
 
-    // book a pickup without a photo (size picker), then the driver comes
-    await click(A, '[data-act="tab"][data-v="home"]');
-    await click(A, '[data-act="open"][data-v="book"]');
-    await click(A, '[data-act="bk-type"][data-v="wet"]');
-    await click(A, '[data-act="bk-manual"]');
-    await click(A, '[data-act="bk-size"][data-v="s"]');
-    const price = await A.locator('.price-top b').innerText();
-    await click(A, '[data-act="bk-confirm"]');
-    await A.waitForFunction(() => /on the way/i.test(document.querySelector('.screen').textContent), null, {timeout: 9000});
-    await shot(A, '04-pickup-on-way');
-    ok('pickup booked (small wet bag, ' + price + '); a driver is assigned automatically');
+    /* the driver */
+    const D = await page('driver', {viewport: {width: 412, height: 900}, geolocation: {latitude: 12.9262, longitude: 77.5180}, permissions: ['geolocation']});
+    await staffLogin(D, 'ravi', '1111');
+    await click(D, '[data-sx="run-start"]');
+    await D.waitForFunction(() => /sent/.test((document.querySelector('#sx-gps') || {}).textContent || ''), null, {timeout: 10000});
+    await shot(D, '06-driver');
+    await click(C, '.tabbar [data-v="kasa"]');
+    await C.waitForFunction(() => /min/.test((document.querySelector('#k-card .kstat') || {}).textContent || ''), null, {timeout: 12000});
+    await C.waitForSelector('[data-map="kasa"] .km-veh');
+    await shot(C, '07-citizen-tracking');
+    ok('driver starts collection and shares GPS; the citizen sees the truck on the map with an ETA');
 
-    await click(S, '[data-sx="tab"][data-v="pickups"]');
-    await S.locator('[data-sx="pickup"][data-v="arrive"]').first().click();
-    await A.waitForSelector('.otpbox', {timeout: 8000});
-    const otp = await A.locator('.otpbox b').innerText();
-    await click(A, '[data-act="bk-handover"]');
-    await A.waitForFunction(() => /Picked up/i.test(document.querySelector('.screen').textContent));
-    ok('staff marks it arrived; citizen sees handover code ' + otp + ' and hands over');
+    await click(D, '[data-sx="ask"][data-v="breakdown:KA 02 HF 2290"]');
+    await click(D, '[data-sx="breakdown"][data-ok="1"]');
+    await D.waitForSelector('.sx-dcard.bad');
+    await C.waitForSelector('#k-card .kstat.bad', {timeout: 10000});
+    await click(O, '.sx-tabs [data-v="live"]');
+    await O.waitForSelector('.sx-rrow.bad select', {timeout: 10000});
+    await O.selectOption('.sx-rrow.bad select', 'KA 02 HF 4120');
+    await click(O, '.sx-rrow.bad [data-sx="replace"]');
+    await O.waitForSelector('#sx-flash');
+    await C.waitForFunction(() => /KA 02 HF 4120/.test((document.querySelector('#k-card') || {}).textContent || ''), null, {timeout: 10000});
+    const K = await page('driver2', {viewport: {width: 412, height: 900}, geolocation: {latitude: 12.9238, longitude: 77.5190}, permissions: ['geolocation']});
+    await staffLogin(K, 'kiran', '4444');
+    await click(K, '[data-sx="gps"]');
+    await K.waitForFunction(() => /sent/.test((document.querySelector('#sx-gps') || {}).textContent || ''), null, {timeout: 10000});
+    await C.waitForFunction(() => /min|near/i.test((document.querySelector('#k-card .kstat') || {}).textContent || ''), null, {timeout: 12000});
+    await shot(C, '08-citizen-replacement');
+    await shot(O, '09-officer-live-gps');
+    ok('breakdown reported from the driver\'s phone; the officer sends the spare; the citizen follows the new truck\'s GPS');
 
-    await S.waitForTimeout(800);
-    await click(S, '[data-sx="pf"][data-v="all"]');
-    const wcard = S.locator('.sx-card', {has: S.locator('[data-sx="weigh"]')}).first();
-    await wcard.locator('[data-in^="kg:"]').fill('7.2');
-    await wcard.locator('[data-sx="weigh"]').click();
-    await A.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Weight confirmed/.test(t.textContent)), null, {timeout: 8000});
-    ok('driver weighs 7.2 kg; the citizen is told the final price (free from 7 kg)');
+    /* call-centre agent and marshal */
+    const A = await page('agent');
+    await staffLogin(A, 'asha', '2222');
+    await click(A, '.sx-tabs [data-v="caller"]');
+    await A.fill('[data-cf="phone"]', '9111111111'); await A.fill('[data-cf="name"]', 'Caller');
+    await A.fill('[data-cf="place"]', 'Near the metro pillar 112'); await A.fill('[data-cf="details"]', 'Heap of bags');
+    await click(A, 'form[data-sxform="caller"] button[type="submit"]');
+    await A.waitForSelector('#sx-flash >> text=filed');
+    ok('call-centre agent files a complaint for a phone caller');
 
-    // the auto didn't come: three homes on 3rd Cross
-    await click(A, '[data-act="bk-new"]');
-    await click(A, '[data-act="tab"][data-v="home"]');
-    await click(A, '[data-act="missed"]');
-    await click(A, '[data-act="missed-add"]');
-    await click(A, '[data-act="missed-add"]');
-    await A.waitForSelector('.card.amberc');
-    await shot(A, '05-missed-alerted');
-    await click(S, '[data-sx="tab"][data-v="route"]');
-    await S.waitForFunction(() => /3rd Cross/.test(document.querySelector('.sx-main').textContent));
-    ok('3 reports from 3rd Cross alert the contractor; staff see the alert');
+    await click(O, '.sx-tabs [data-v="complaints"]');
+    await O.selectOption(`[data-in="as:${cid}"]`, 'manju');
+    await click(O, `[data-sx="assign"][data-id="${cid}"]`);
+    await O.waitForSelector('#sx-flash');
+    const M = await page('marshal', {viewport: {width: 412, height: 900}});
+    await staffLogin(M, 'manju', '3333');
+    await click(M, '[data-sx="cf"][data-v="mine"]');
+    await click(M, `[data-sx="step"][data-id="${cid}"][data-v="2"]`);
+    await M.waitForSelector(`[data-sx="step"][data-id="${cid}"][data-v="3"]`);
+    await M.setInputFiles(`input[data-file="cph:${cid}"]`, {name: 'clean.png', mimeType: 'image/png', buffer: PNG});
+    await click(M, `[data-sx="step"][data-id="${cid}"][data-v="3"]`);
+    await M.waitForSelector('#sx-flash');
+    await shot(M, '10-marshal');
+    ok('officer assigns the report to the marshal, who resolves it with a photo');
 
-    // map shows the citizen report pin, without a name
-    await click(A, '[data-act="tab"][data-v="map"]');
-    await A.waitForSelector('.pin.rep');
-    await A.locator('.pin.rep').first().dispatchEvent('click');
-    await A.waitForSelector('.sheet');
-    const sheet = await A.locator('.sheet').innerText();
-    if (/Shantha|98450/.test(sheet)) throw new Error('name or phone leaked on the public map');
-    await shot(A, '06-map-report');
-    ok('citizen report shows on the map with its status, and no name or phone');
+    /* presentation mode and a pickup */
+    await click(O, '.sx-tabs [data-v="live"]');
+    await click(O, '[data-sx="sim"]');
+    await O.waitForSelector('#sx-flash >> text=Simulated trucks are on');
+    await O.waitForFunction(() => /Simulated/.test((document.querySelector('.sx-side') || {}).textContent || ''), null, {timeout: 8000});
+    ok('officer turns on simulated trucks for a presentation');
 
-    // staff starts the route; the citizen's Daily Kasa goes live
-    await A.keyboard.press('Escape');
-    await click(S, '[data-sx="route"]');
-    await click(A, '[data-act="tab"][data-v="kasa"]');
-    await A.waitForFunction(() => document.querySelector('.kstat.live'), null, {timeout: 8000});
-    await shot(A, '07-route-live');
-    ok('staff starts today\'s route; the citizen sees the auto moving live');
+    await click(C, '.tabbar [data-v="home"]');
+    await click(C, '.tile[data-v="book"]');
+    await click(C, '[data-act="bk-type"][data-v="dry"]');
+    await click(C, '[data-act="bk-manual"]');
+    await click(C, '[data-act="bk-size"][data-v="m"]');
+    await click(C, '[data-act="bk-confirm"]');
+    await C.waitForSelector('[data-map="book"] .km-veh', {timeout: 15000});
+    await shot(C, '11-citizen-pickup');
+    ok('citizen books a pickup; a vehicle is sent and shows on the map');
 
-    // sell recyclables and call-back
-    await click(A, '[data-act="tab"][data-v="home"]');
-    await click(A, '[data-act="open"][data-v="sell"]');
-    await click(A, '[data-act="sell-q"][data-k="news"][data-v="1"]');
-    await click(A, '[data-act="sell-q"][data-k="news"][data-v="1"]');
-    await click(A, '[data-act="sell-confirm"]');
-    await A.waitForSelector('.done-card');
-    await click(S, '[data-sx="tab"][data-v="sales"]');
-    await S.locator('[data-sx="sale"][data-v="collect"]').first().click(); await wait(700);
-    await S.locator('[data-sx="sale"][data-v="pay"]').first().click();
-    await A.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /Payment sent/.test(t.textContent)), null, {timeout: 8000});
-    ok('recyclables booked, collected and paid; the citizen is told');
+    await click(C, '[data-act="open"][data-v="settings"]');
+    await C.waitForSelector('.ro-field');
+    await shot(C, '12-citizen-settings');
+    await click(C, 'a.place[href="#staff"]');
+    await C.waitForSelector('form[data-sxform="login"]');
+    await click(C, '#sw-cit');
+    await C.waitForSelector('.tabbar');
+    ok('settings show the street set by the ward office; the switch moves between citizen and staff versions');
 
-    await click(A, '[data-act="sell-new"]');
-    await click(A, '[data-act="tab"][data-v="report"]');
-    await click(A, '[data-act="rep-tab"][data-v="track"]');
-    await click(A, '[data-act="open"][data-v="callback"]');
-    await A.fill('#cb-text', 'The sweeper has not come to our lane for a week.');
-    await click(A, '[data-act="cb-send"]');
-    await A.waitForSelector('.done-card');
-    await click(S, '[data-sx="tab"][data-v="callbacks"]');
-    await S.waitForFunction(() => /sweeper has not come/.test(document.querySelector('.sx-main').textContent));
-    await shot(S, '08-staff-callbacks');
-    ok('call-back request reaches the staff panel');
+    for (const t of ['places', 'fleet', 'notices', 'settings']){ await click(O, `.sx-tabs [data-v="${t}"]`); await wait(400); await shot(O, '13-officer-' + t); }
+    ok('officer screens for places, fleet and routes, notices and settings open');
 
-    // offline AI fallback in the chat
-    await click(A, '[data-act="tab"][data-v="help"]');
-    await A.fill('#chat-in', 'How much does a pickup cost?');
-    await A.keyboard.press('Enter');
-    await A.waitForFunction(() => document.querySelectorAll('.msg.bot').length >= 2 && !document.querySelector('#m-live'), null, {timeout: 8000});
-    ok('KasaMitra answers with its offline reply when the server has no AI key');
-
-    // Hindi and dark mode still work
-    await click(A, '[data-act="tab"][data-v="home"]');
-    await click(A, '[data-act="open"][data-v="settings"]');
-    await click(A, '[data-act="lang"][data-v="kn"]');
-    await click(A, '[data-act="mode"][data-v="dark"]');
-    await click(A, '[data-act="back"]');
-    await shot(A, '09-kannada-dark');
-    ok('Kannada and dark mode work with live data');
-
-    // reload: data comes back from the server, not the phone
-    await A.evaluate(() => localStorage.clear());
-    await A.reload();
-    await A.waitForSelector('.lang');
-    await click(A, '[data-act="lang"][data-v="en"]');
-    await A.fill('#ph', '9845012345'); await click(A, '[data-act="login-send"]');
-    await A.waitForSelector('#otp'); await click(A, '[data-act="login-demo-code"]'); await click(A, '[data-act="login-verify"]');
-    await A.waitForSelector('[data-act="login-save"]');
-    const nm = await A.inputValue('#pn');
-    await click(A, '[data-act="login-save"]');
-    await A.waitForFunction(id => [...document.querySelectorAll('.crow')].some(r => r.dataset.id === id), cid);
-    ok('after clearing the phone and logging in again, profile "' + nm + '" and complaint ' + cid + ' come back from the database');
-
-    if (errors.length) throw new Error('Errors in the page:\n' + errors.join('\n'));
-    console.log('\nAll ' + n + ' browser checks passed. Screenshots: ' + path.relative(process.cwd(), SHOTS));
-    await browser.close(); srv.close(); process.exit(0);
-  } catch (e) {
-    console.error('\nFAILED after ' + n + ' checks:', e.message);
+    if (errors.length) throw new Error('Browser errors:\n' + errors.join('\n'));
+    console.log(`\n${n} browser checks passed. Screenshots: ${path.relative(process.cwd(), SHOTS)}`);
+  } catch (e){
+    console.error('\nFAILED after ' + n + ' checks:', e);
     if (errors.length) console.error(errors.join('\n'));
-    try { await shot(A, 'zz-fail-citizen'); await shot(S, 'zz-fail-staff'); } catch (x) {}
-    await browser.close(); srv.close(); process.exit(1);
+    process.exitCode = 1;
+  } finally {
+    await browser.close(); srv.close(); server.store.close();
+    setTimeout(() => process.exit(process.exitCode || 0), 100);
   }
 })();

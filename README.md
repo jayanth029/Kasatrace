@@ -2,34 +2,42 @@
 
 Built by **Team Invictus** (Sahithya, Jayanth, Narendra, Anjana) for **HackBites 4.0**, Dept. of ISE, Global Academy of Technology, RR Nagar, Bengaluru. Theme: Sustainability.
 
-KasaTrace tackles Bengaluru's recurring garbage blackspots. Instead of trying to catch dumpers, it finds out *why* a spot keeps coming back (missed autos, no bin, bulky waste with nowhere to go, shops closing after the last pickup) and fixes that cause.
+KasaTrace tackles Bengaluru's recurring garbage blackspots. Instead of trying to catch dumpers, it finds out *why* a spot keeps coming back (missed trucks, no bin, bulky waste with nowhere to go, shops closing after the last pickup) and fixes that cause.
 
-## What's in it
+It is one website with two versions, switched from the bar at the top of every page: **Citizen** and **Staff**.
 
-**Citizen app.** A phone-style web app in **English, Hindi and Kannada**, built for ages 18 to 75: large text, read-aloud, voice typing, light and dark mode.
+## Citizen version
 
-1. **Report a problem**: photo proof, AI photo check, a tracker that updates as staff act, a call-back request, and a 7-day "still clean?" check.
-2. **Waste map** of Ideal Homes, RR Nagar: green = give waste here, red = cleaned, no dumping, yellow = watched. Citizens' reports appear as anonymous pins.
-3. **Book a pickup**: choose wet or dry, snap a photo, and AI estimates the weight and suggests the vehicle. Free from 7 kg; Rs 20 for each kg short of 7. The driver weighs it and the final price follows.
-4. **Daily Kasa**: the schedule, the live garbage auto, and start and 5-minute alerts by app, SMS or call. Plus "The auto didn't come": 3 homes on a street alert the contractor.
-5. **Sell recyclables** to the corporation, paid by UPI after weighing.
-6. **KasaMitra**, the AI helper, answering from the citizen's own data in all three languages.
+In **English, Hindi and Kannada**, built for ages 18 to 75: large text, read-aloud, voice typing, light and dark mode. It works on phones and on computers.
 
-**Staff panel** (`#staff`) for the ward office: an overview, the complaints queue with officials-only evidence, pickup dispatch and weighing, recyclables, call-backs, map places with AI cause analysis, today's route and missed-auto alerts.
+1. **Verify your home.** Send a photo of any address proof (voter ID, driving licence, masked Aadhaar, ration card, or an electricity or water bill) and your location. The ward office checks it, pins your home on the map and links you to your area's route. The proof stays on file and only ward officials can see it.
+2. **Your area truck, live.** Verified homes see their own area's truck moving on the street map, with "reaches your home in about N minutes", a start alert and a 5-minute alert. If the truck breaks down, you are told at once, and when the ward office sends another truck, the map follows the new one.
+3. **Report a problem** with a photo and "My location now". Track it as staff act on it, and get a 7-day "still clean?" check.
+4. **Waste map** on OpenStreetMap: green = give waste here, red = cleaned, no dumping, yellow = watched. Citizens' reports appear as anonymous pins.
+5. **Book a pickup**: snap a photo and AI estimates the weight. Free from 7 kg; Rs 20 for each kg short of 7. The vehicle shows on the map on its way, and the driver's weighed kg sets the final price.
+6. **The auto didn't come**: when 3 homes on a street report it, the collection team is alerted.
+7. **Sell recyclables**, paid by UPI after weighing, and **KasaMitra**, the AI helper.
 
-**Backend.** One set of business rules (`shared/service.js`) that runs on three backends:
+People who haven't verified yet can use everything except truck tracking.
 
-| | AI | Data | Who it's for |
-|---|---|---|---|
-| **Claude-hosted link** | On (Claude) | Claude's database, shared and live | The demo: open the link while signed in to Claude |
-| **Node.js server** (`npm start`) | On with your Claude API key, otherwise offline answers | SQLite (`server/data/kasatrace.db`) | Running it yourself, on a laptop or in the cloud |
-| **Any static host** (GitHub Pages) | Offline answers | This browser only | A quick look, no setup |
+## Staff version
 
-For the city's own servers there is a production **PostgreSQL + PostGIS** schema with row-level security (`db/postgres/`). How it all fits together, the data model and the API: **[docs/BACKEND.md](docs/BACKEND.md)**.
+Each staff member logs in with their own **staff ID and PIN**, and sees only what their role needs.
 
-## Run the server
+| Role | What they do |
+|---|---|
+| **Ward officer** | Live map of every truck; verify citizens' ID proofs and pin their homes; assign and close complaints; send a replacement when a truck breaks down; add and move map places; manage vehicles, routes (drawn on the map or taken from a day's GPS trail) and the weekly schedule; add staff; send notices; set recycling rates; turn simulated trucks on for presentations |
+| **Driver** | The phone becomes the truck's GPS tracker: start and end collection, share location, report a breakdown, see their pickups with directions, weigh and finish |
+| **Call-centre agent** | Call-backs, home verification, file a complaint for someone who phoned in, pickups, notices, and the live map to answer "where is the truck?" |
+| **Marshal** | Complaints assigned to them, and cleaning up places, with a photo of the result |
 
-Needs **Node.js 22.13 or newer** (Node 24 LTS recommended). There are no packages to install: the server uses Node's built-in HTTP and SQLite.
+## Run it on your laptop, with a public link for phones
+
+The laptop runs the server; a free Cloudflare link lets anyone's phone open it.
+
+**1. Install Node.js** 22.13 or newer (24 LTS recommended) from [nodejs.org](https://nodejs.org). There are no other packages to install.
+
+**2. Get the code and start the server**
 
 ```bash
 git clone https://github.com/jayanth029/Kasatrace.git
@@ -37,54 +45,92 @@ cd Kasatrace
 npm start
 ```
 
-Then open:
+Open **http://localhost:8080** on the laptop.
 
-- **Citizen app:** http://localhost:8080. Log in with any 10-digit number; the OTP is **1234**.
-- **Staff panel:** http://localhost:8080/#staff (or the link beside the phone). Staff ID **admin**, PIN **4321**.
+**3. Make the public link.** Install `cloudflared`:
 
-Open both side by side. Whatever staff do appears on the citizen's phone straight away, and the reverse.
+- Windows: `winget install --id Cloudflare.cloudflared`
+- macOS: `brew install cloudflared`
+- Linux, or any other way: [Cloudflare's downloads page](https://developers.cloudflare.com/tunnel/downloads/) or the [cloudflared releases on GitHub](https://github.com/cloudflare/cloudflared/releases)
 
-**AI on the server (optional).** Copy `.env.example` to `.env` and set `ANTHROPIC_API_KEY` (from console.anthropic.com). This turns on the photo check, weight estimate, cause analysis and KasaMitra chat. Without a key, everything else works and KasaMitra gives its offline answers.
+Then, in a second terminal, while the server is running:
 
-Other settings are in `.env.example`: port, staff ID and PIN, demo OTP, AI model and hourly limit. To start with an empty database: `npm run db:reset`.
+```bash
+cloudflared tunnel --url http://localhost:8080
+```
 
-## Try it in 2 minutes
+It prints a link like `https://some-words.trycloudflare.com`. Share that link: citizens and staff open it on their phones. It is HTTPS, which phones need before they will share their location.
 
-1. Citizen: **Map**, tap *Corner near RR Nagar Metro*, then *Report a problem here*, and send.
-2. Staff panel: **Complaints**, then *Assign to ward officer*. The citizen's phone shows the update.
-3. Citizen: **Book a pickup**, *Wet waste*, a photo or a size, then confirm. A driver is assigned. In the staff panel, *Mark arrived*; on the phone, hand it over; in the staff panel, *Confirm weight*.
-4. Citizen: on Home, tap *Report missed pickup*, then add two neighbours' reports. The contractor is alerted and the street turns amber on the map.
-5. Staff panel: **Map places**, then *Find the cause with AI* on a yellow spot.
+**4. First staff login.** Open the link, tap **Staff**, and log in with staff ID **admin** and PIN **4321**. Change the PIN at once (**Settings**). Then:
 
-Before showing it, open the staff panel, then **Demo tools**, then **Reload map demo data**, so the map's 7-day report bars end today.
+- **Staff**: add each person with their own ID and PIN. Link each driver to their vehicle.
+- **Fleet and routes**: put in your real vehicle numbers, and draw each route along its streets (or have the driver run it once with location on, then use *Use today's GPS trail*).
+- **Places**: check the 8 starting places and move their pins if needed.
+
+**5. Citizens** open the link, choose a language, log in with their mobile number and the code **1234**, and send their proof from *Verify my home*.
+
+Good to know:
+
+- Keep the laptop plugged in, awake and online while people use it. Data is saved in `server/data/` on the laptop.
+- The free link changes every time `cloudflared` restarts. For a fixed address, set up a named Cloudflare tunnel with your own domain.
+- The free link holds back the server's live stream, so the website checks for changes every few seconds instead. It does this by itself.
+- Drivers keep the staff version open on their phone while driving, so the location keeps going. Most phones stop sharing it when the screen locks.
+- SMS is not connected yet: the login code is always 1234, and SMS and call alerts show inside the website.
+
+## Presentation tips
+
+- **Simulated trucks**: in the staff version, *Live map*, switch on **Simulated trucks**. Vehicles without live GPS then drive their routes, so the citizen's map has a moving truck even when nobody is driving. Citizens see them marked *Simulated*. Switch it off for real use.
+- **Clear test data**: *Settings* > *Clear test data* removes test complaints, pickups and notices, and keeps accounts, ID proofs, vehicles and routes.
+
+## Try it in 3 minutes (two phones, or two browser windows)
+
+1. **Citizen:** log in, tap *Verify my home*, choose a proof, add a photo, tap *Use my location*, send.
+2. **Ward officer:** *Verification*, then *Review*: the proof and the home pin show. Choose the route, type the street, then *Verify and link to the route*. The citizen's phone updates at once.
+3. **Driver** (add one in *Staff*, linked to KA 02 HF 2290): log in on a phone, *Start collection*. The citizen's *Daily Kasa* shows the truck and its ETA.
+4. **Driver:** *Report breakdown*. The citizen is told. **Officer:** on *Live map* the route turns red; choose the spare and *Send this vehicle*. The citizen's map follows the new truck.
+5. **Citizen:** *Report* > *My location now* with a photo. **Officer:** assign it to a marshal; the **marshal** resolves it with a photo.
+
+## Other ways to open it
+
+| | AI | Data | Map |
+|---|---|---|---|
+| **Laptop server** (above) | On with your Claude API key | SQLite on the laptop, shared by everyone with the link | OpenStreetMap |
+| **Claude-hosted link** | On (Claude) | The page's Claude database, shared and live. The page owner opens the staff version in any role. | Drawn map of the ward; turn on simulated trucks to see them move |
+| **Any static host** (GitHub Pages, or opening `index.html`) | Offline answers | This browser only (staff: admin / 4321) | OpenStreetMap |
+
+**AI on the server (optional).** Copy `.env.example` to `.env` and set `ANTHROPIC_API_KEY` (from console.anthropic.com). This turns on the photo check, weight estimate, cause analysis, call-back sorting and KasaMitra chat. Without a key everything else works, and KasaMitra gives offline answers.
+
+To start again with an empty database: `npm run db:reset`. A database from the earlier demo build is moved aside automatically the first time this version starts.
 
 ## Files
 
 ```
-index.html  app.css  i18n.js  app.js     the citizen app (unchanged look; about 400 strings in en/hi/kn)
-staff.js  staff.css                      the staff panel
-data.js                                  picks the backend: Claude database, the server, or this browser
-shared/service.js                        every business rule, run by all three backends
-shared/seed.js                           the ward, map places, rates, route geometry, demo data
-shared/prompts.js                        the AI prompts (same for Claude in the page and the server)
-server/index.js                          Node.js server: REST API, logins, live updates, staff routes, the app's files
+index.html  app.css  i18n.js  app.js    the citizen version (about 500 strings in en/hi/kn)
+staff.js  staff.css                     the staff version: one screen set per role
+map.js                                  the street map (OpenStreetMap tiles, or the drawn ward map), no outside libraries
+data.js                                 picks the backend: the server, Claude's database, or this browser
+shared/service.js                       every business rule, run by all three backends
+shared/seed.js                          the ward, the 8 starting places, starter vehicles and routes, rates, map geometry
+shared/prompts.js                       the AI prompts (same for Claude in the page and the server)
+server/index.js                         Node.js server: REST API, logins, roles, live updates, the website's files
 server/store-sqlite.js  server/schema.sql   SQLite storage
-server/ai.js                             Claude API calls (with your key)
-db/postgres/schema.sql  test.sql         production PostgreSQL + PostGIS schema and its checks
-docs/BACKEND.md                          architecture, data model, API, security
-tests/                                   API, AI, browser and browser-only tests
+server/ai.js                            Claude API calls (with your key)
+db/postgres/schema.sql  test.sql        production PostgreSQL + PostGIS schema with row-level security, and its checks
+docs/BACKEND.md                         architecture, data model, API, security
+tests/                                  API, AI, browser and browser-only tests
 ```
 
 ## Tests
 
 ```bash
-npm test                                        # 21 API checks: citizen and staff flows, privacy, rules
-node tests/ai-mock.test.js                      # AI requests against a stand-in Claude API
-node tests/browser.test.js                      # 18 checks in a real browser: phone and staff panel side by side (needs Playwright)
-node tests/local.test.js                        # browser-only mode, two tabs (needs Playwright)
-psql "$DATABASE_URL" -f db/postgres/schema.sql -f db/postgres/test.sql   # PostgreSQL rules and row-level security
+npm test                 # 33 API checks (citizen, 4 staff roles, verification, GPS, breakdowns, privacy) + 5 AI request checks
+npm run test:browser     # 15 checks in real browsers: citizen, officer, driver, agent and marshal at once; plus browser-only mode (needs Playwright)
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/postgres/schema.sql -f db/postgres/test.sql   # PostgreSQL rules and row-level security
 ```
 
 ## Privacy
 
-Proof photos and the house, vehicle or staff numbers citizens give are **evidence for officials only**. The public map shows anonymous reports: no names, phone numbers or photos, and never reports about a person or a staff member. Demo logins send no SMS, and no real payments are made.
+- ID and address proofs are seen only by ward officers and call-centre agents, never by drivers, marshals or other citizens.
+- Proof photos and the house, vehicle or staff numbers citizens give are evidence for officials only.
+- The public map shows anonymous reports: no names, phone numbers or photos, and never reports about a person or a staff member.
+- A citizen sees only their own area's truck, and only after their home is verified.

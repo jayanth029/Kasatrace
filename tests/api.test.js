@@ -1,4 +1,5 @@
-/* End-to-end test of the KasaTrace server API: citizen and staff, with a fresh database.
+/* End-to-end test of the KasaTrace server: citizens, the four staff roles, ID verification,
+   live truck tracking, breakdowns and replacement trucks, with a fresh database.
    Run: npm test */
 'use strict';
 const path = require('node:path');
@@ -13,13 +14,21 @@ process.env.PORT = String(18000 + Math.floor(Math.random() * 1000));
 process.env.HOST = '127.0.0.1';
 process.env.ANTHROPIC_API_KEY = '';
 
+// faster clocks for the test: dispatch and travel in under a second
+const SEED = require('../shared/seed.js');
+SEED.PICKUP_DISPATCH_MS = 300;
+SEED.PICKUP_TRAVEL_MS = 900;
+
 const server = require('../server/index.js');
 const BASE = 'http://127.0.0.1:' + process.env.PORT;
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const HOME = [12.9233, 77.5207];          // a home on Block A (route rt1)
+const FAR = [12.9262, 77.5180];           // the start of route rt1: about 10 minutes away
+const NEAR = [12.9238, 77.5195];          // on the route, about a minute before the home
 
 function client(){
-  let jar = {};
+  const jar = {};
   return async function call(method, url, body){
     const headers = {};
     const ck = Object.entries(jar).map(([k, v]) => k + '=' + v).join('; ');
@@ -28,10 +37,15 @@ function client(){
     const r = await fetch(BASE + url, {method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, redirect: 'manual'});
     (r.headers.getSetCookie ? r.headers.getSetCookie() : []).forEach(c => { const [kv] = c.split(';'); const i = kv.indexOf('='); const k = kv.slice(0, i), v = kv.slice(i + 1); if (v) jar[k] = v; else delete jar[k]; });
     const ct = r.headers.get('content-type') || '';
-    const data = ct.includes('json') ? await r.json() : await r.text();
+    const data = ct.includes('json') ? await r.json() : ct.startsWith('image/') ? Buffer.from(await r.arrayBuffer()) : await r.text();
     return {status: r.status, data, headers: r.headers};
   };
 }
+async function until(what, fn, ms){
+  const end = Date.now() + (ms || 6000);
+  for (;;){ const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error('timed out waiting for: ' + what); await wait(150); }
+}
+const ok = (r, what) => { assert.equal(r.status, 200, (what || '') + ' ' + JSON.stringify(r.data).slice(0, 300)); return r.data; };
 
 let passed = 0;
 async function step(name, fn){ await fn(); passed++; console.log('  ok  ' + name); }
@@ -39,205 +53,390 @@ async function step(name, fn){ await fn(); passed++; console.log('  ok  ' + name
 (async () => {
   const srv = await server.start();
   await wait(300);
-  const A = client(), B = client(), STAFF = client();
+  const A = client(), B = client(), C = client(), OFF = client(), DRV = client(), DRV2 = client(), AGT = client(), MAR = client();
+  async function login(cl, phone){ ok(await cl('POST', '/api/auth/otp', {phone})); return ok(await cl('POST', '/api/auth/verify', {phone, otp: '1234'})); }
+  const notifs = async cl => ok(await cl('GET', '/api/me/bootstrap')).notifs;
+  const hasNotif = async (cl, tk) => (await notifs(cl)).find(n => n.tk === tk);
   try {
     console.log('KasaTrace API test on ' + BASE);
 
-    await step('health says server mode, AI off, demo on', async () => {
-      const r = await A('GET', '/api/health');
-      assert.equal(r.status, 200); assert.equal(r.data.app, 'kasatrace'); assert.equal(r.data.ai, false);
-    });
-    await step('static app files are served with security headers', async () => {
+    await step('health, website files, security headers (map tiles allowed), server code not served', async () => {
+      const h = ok(await A('GET', '/api/health'));
+      assert.equal(h.app, 'kasatrace'); assert.equal(h.ai, false); assert.equal(h.mode, 'server');
       const r = await A('GET', '/');
       assert.equal(r.status, 200); assert.match(r.data, /KasaTrace/);
-      assert.match(r.headers.get('content-security-policy'), /default-src 'self'/);
+      const csp = r.headers.get('content-security-policy');
+      assert.match(csp, /default-src 'self'/); assert.match(csp, /tile\.openstreetmap\.org/);
+      assert.match(r.headers.get('permissions-policy'), /geolocation=\(self\)/);
       assert.equal((await A('GET', '/shared/service.js')).status, 200);
-      assert.equal((await A('GET', '/server/index.js')).status, 404, 'server code must not be served');
+      assert.equal((await A('GET', '/server/index.js')).status, 404);
       assert.equal((await A('GET', '/.env.example')).status, 404);
-      assert.equal((await A('GET', '/admin')).status, 302);
-    });
-    await step('APIs need a login', async () => {
-      assert.equal((await A('GET', '/api/me/bootstrap')).status, 401);
-      assert.equal((await A('GET', '/api/staff/snapshot')).status, 401);
-    });
-    await step('OTP login: wrong code refused, 1234 accepted, new user gets demo history', async () => {
-      assert.equal((await A('POST', '/api/auth/otp', {phone: '12345'})).status, 400);
-      assert.equal((await A('POST', '/api/auth/otp', {phone: '98450 12345'})).status, 200);
-      const bad = await A('POST', '/api/auth/verify', {phone: '9845012345', otp: '0000'});
-      assert.equal(bad.status, 400); assert.equal(bad.data.error.code, 'otp_wrong');
-      const ok = await A('POST', '/api/auth/verify', {phone: '9845012345', otp: '1234'});
-      assert.equal(ok.status, 200); assert.equal(ok.data.isNew, true);
-      const boot = await A('GET', '/api/me/bootstrap');
-      assert.equal(boot.status, 200);
-      assert.equal(boot.data.complaints.length, 2); assert.equal(boot.data.sales.length, 1); assert.equal(boot.data.notifs.length, 3);
-      assert.equal(boot.data.spots.length, 8);
-      assert.deepEqual(boot.data.spots.find(s => s.id === 'y1').r7, [1, 2, 2, 3, 1, 3, 2]);
-    });
-    await step('profile and alert settings are saved', async () => {
-      const r = await A('PATCH', '/api/me', {name: 'Shantha', street: '3rd Cross', address: 'No. 24, 3rd Cross'});
-      assert.equal(r.data.name, 'Shantha');
-      const p = await A('PATCH', '/api/me/prefs', {two: true, start: true, five: true, via: 'sms'});
-      assert.equal(p.data.via, 'sms');
+      const st = await A('GET', '/staff'); assert.equal(st.status, 302); assert.equal(st.headers.get('location'), '/#staff');
     });
 
-    let cid;
-    await step('citizen files a complaint with photo proof; it is linked to the map spot', async () => {
-      const r = await A('POST', '/api/complaints', {cat: 'dumping', placeMode: 'other', place: 'Corner near RR Nagar Metro', details: 'Bags thrown at night', photo: PNG,
-        ai: {summary: 'Several household bags on the footpath', types: ['plastic', 'food'], severity: 'high'}});
-      assert.equal(r.status, 200, JSON.stringify(r.data)); cid = r.data.id;
-      assert.match(cid, /^KT-\d{4}-\d{4}$/); assert.equal(r.data.spotId, 'y1'); assert.equal(r.data.step, 0);
-      const map = await B('GET', '/api/map');
-      assert.ok(map.data.mapReports.some(x => x.id === cid), 'shows on the public map');
-      assert.ok(!JSON.stringify(map.data).includes('9845012345'), 'public map has no phone numbers');
-      assert.ok(!('uid' in map.data.mapReports[0]), 'public map has no user ids');
+    await step('APIs need a login', async () => {
+      assert.equal((await A('GET', '/api/me/bootstrap')).status, 401);
+      assert.equal((await A('GET', '/api/me/track')).status, 401);
+      assert.equal((await A('GET', '/api/staff/snapshot')).status, 401);
+      assert.equal((await A('POST', '/api/staff/gps', {lat: 1, lng: 1})).status, 401);
     });
-    await step('reports about a person stay off the public map, and need proof', async () => {
-      const no = await A('POST', '/api/complaints', {cat: 'person', placeMode: 'home', details: 'x'});
-      assert.equal(no.status, 400); assert.equal(no.data.error.code, 'proof');
-      const r = await A('POST', '/api/complaints', {cat: 'person', placeMode: 'home', who: 'house', whoId: 'House 42', photo: PNG});
-      assert.equal(r.status, 200); assert.equal(r.data.whoId, 'House 42');
-      const map = await B('GET', '/api/map');
-      assert.ok(!map.data.mapReports.some(x => x.id === r.data.id));
+
+    await step('the map starts with the 8 real places only: no sample reports', async () => {
+      const m = ok(await A('GET', '/api/map'));
+      assert.equal(m.spots.length, 8);
+      assert.ok(m.spots.every(s => typeof s.lat === 'number' && typeof s.lng === 'number'));
+      assert.equal(m.mapReports.length, 0);
+      assert.ok(m.spots.every(s => s.r7.every(n => n === 0)));
+      assert.deepEqual(m.ward.center, SEED.WARD.center);
+    });
+
+    await step('OTP login: wrong code refused, 1234 accepted; a new citizen starts empty and unverified', async () => {
+      ok(await A('POST', '/api/auth/otp', {phone: '9876543210'}));
+      assert.equal((await A('POST', '/api/auth/verify', {phone: '9876543210', otp: '0000'})).status, 400);
+      const r = ok(await A('POST', '/api/auth/verify', {phone: '9876543210', otp: '1234'}));
+      assert.equal(r.isNew, true); assert.equal(r.user.verified, false); assert.equal(r.user.verify.status, 'none');
+      const b = ok(await A('GET', '/api/me/bootstrap'));
+      assert.equal(b.complaints.length, 0); assert.equal(b.notifs.length, 0); assert.equal(b.route, null);
+      ok(await A('PATCH', '/api/me', {name: 'Lakshmi', address: '14, 2nd Cross, Ideal Homes'}));
+      await login(B, '9000000002'); await login(C, '9000000003');
+    });
+
+    await step('an unverified citizen sees no truck tracking', async () => {
+      const t = ok(await A('GET', '/api/me/track'));
+      assert.equal(t.verified, false); assert.equal(t.vehicle, null); assert.equal(t.route, null);
+    });
+
+    await step('citizen sends an ID / address proof with a proposed home pin', async () => {
+      assert.equal((await A('POST', '/api/me/verify', {idType: 'voter'})).status, 400, 'photo needed');
+      assert.equal((await A('POST', '/api/me/verify', {idType: 'passport', photo: PNG})).status, 400, 'unknown ID type');
+      const u = ok(await A('POST', '/api/me/verify', {idType: 'voter', photo: PNG, lat: HOME[0], lng: HOME[1], street: '2nd Cross'}));
+      assert.equal(u.verify.status, 'pending'); assert.equal(u.verified, false);
+      ok(await B('POST', '/api/me/verify', {idType: 'bill', photo: PNG, street: '2nd Cross'}));
     });
 
     await step('staff login: wrong PIN refused, admin/4321 accepted', async () => {
-      assert.equal((await STAFF('POST', '/api/staff/login', {id: 'admin', pin: '0000'})).status, 401);
-      const r = await STAFF('POST', '/api/staff/login', {id: 'admin', pin: '4321'});
-      assert.equal(r.status, 200); assert.equal(r.data.staff.id, 'admin');
-      assert.equal((await A('GET', '/api/staff/snapshot')).status, 401, 'citizens cannot open staff APIs');
-    });
-    await step('staff sees the complaint with reporter details and the evidence photo', async () => {
-      const s = await STAFF('GET', '/api/staff/snapshot');
-      const c = s.data.complaints.find(x => x.id === cid);
-      assert.equal(c.reporter.phone, '9845012345');
-      const ev = await STAFF('GET', '/api/staff/complaints/' + cid + '/evidence');
-      assert.ok(ev.data.photo && ev.data.photo.startsWith('/api/staff/photos/'));
-      const ph = await STAFF('GET', ev.data.photo);
-      assert.equal(ph.status, 200); assert.equal(ph.headers.get('content-type'), 'image/png');
-      assert.equal((await A('GET', ev.data.photo)).status, 401, 'citizens cannot open evidence photos');
-    });
-    await step('staff moves the complaint forward; the citizen gets each update', async () => {
-      for (const stp of [1, 2, 3]){
-        const r = await STAFF('POST', '/api/staff/complaints/' + cid + '/step', {step: stp, note: 'step ' + stp});
-        assert.equal(r.status, 200); assert.equal(r.data.step, stp);
-      }
-      assert.equal((await STAFF('POST', '/api/staff/complaints/' + cid + '/step', {step: 2})).status, 400, 'cannot go backwards');
-      const boot = await A('GET', '/api/me/bootstrap');
-      const c = boot.data.complaints.find(x => x.id === cid);
-      assert.equal(c.step, 3); assert.equal(c.events.length, 4); assert.ok(c.resolvedAt);
-      assert.ok(boot.data.notifs.some(n => n.tk === 'nt_status_t' && n.v.id === cid && n.v.status === '@st_resolved'));
+      assert.equal((await OFF('POST', '/api/staff/login', {id: 'admin', pin: '0000'})).status, 401);
+      const r = ok(await OFF('POST', '/api/staff/login', {id: 'admin', pin: '4321'}));
+      assert.equal(r.staff.role, 'officer');
+      const s = ok(await OFF('GET', '/api/staff/snapshot'));
+      assert.equal(s.overview.pendingVerify, 2);
+      assert.equal(s.pending.length, 2); assert.ok(s.pending.every(p => p.verify.hasPhoto));
+      assert.equal(s.routes.length, 2); assert.equal(s.vehicles.length, 4);
     });
 
-    await step('three homes on one street report a missed auto: contractor alerted once', async () => {
-      await B('POST', '/api/auth/otp', {phone: '9000000002'});
-      await B('POST', '/api/auth/verify', {phone: '9000000002', otp: '1234'});
-      await B('PATCH', '/api/me', {name: 'Ravi', street: '3rd Cross'});
-      const r1 = await A('POST', '/api/missed', {add: false});
-      assert.deepEqual([r1.data.count, r1.data.mine, !!r1.data.alertedAt], [1, true, false]);
-      const again = await A('POST', '/api/missed', {add: false});
-      assert.equal(again.data.count, 1, 'the same home only counts once');
-      const r2 = await B('POST', '/api/missed', {add: false});
-      assert.equal(r2.data.count, 2);
-      const r3 = await A('POST', '/api/missed', {add: true});
-      assert.equal(r3.data.count, 3); assert.ok(r3.data.alertedAt);
-      const bootB = await B('GET', '/api/me/bootstrap');
-      assert.ok(bootB.data.notifs.some(n => n.tk === 'nt_alert_t'), 'neighbour is told too');
-      assert.ok(bootB.data.missed.alertedAt);
-      const s = await STAFF('GET', '/api/staff/snapshot');
-      assert.equal(s.data.alerts.length, 1); assert.equal(s.data.overview.missedAlerts, 1);
-      const mc = s.data.complaints.find(c => c.cat === 'missed');
-      assert.equal(mc.step, 1, 'missed-pickup complaint starts at "contractor alerted"');
+    await step('officer adds a driver, a call-centre agent and a marshal (PIN rules checked)', async () => {
+      assert.equal((await OFF('POST', '/api/staff/staff', {id: 'ravi', name: 'Ravi', role: 'driver', pin: '12'})).status, 400);
+      assert.equal((await OFF('POST', '/api/staff/staff', {id: 'ravi', name: 'Ravi', role: 'pilot', pin: '1111'})).status, 400);
+      ok(await OFF('POST', '/api/staff/staff', {id: 'ravi', name: 'Ravi K', role: 'driver', pin: '1111', phone: '9800000001', vehicleNo: 'KA 02 HF 2290'}));
+      ok(await OFF('POST', '/api/staff/staff', {id: 'asha', name: 'Asha', role: 'agent', pin: '2222'}));
+      ok(await OFF('POST', '/api/staff/staff', {id: 'manju', name: 'Manju', role: 'marshal', pin: '3333'}));
+      ok(await DRV('POST', '/api/staff/login', {id: 'ravi', pin: '1111'}));
+      ok(await AGT('POST', '/api/staff/login', {id: 'Asha', pin: '2222'}));
+      ok(await MAR('POST', '/api/staff/login', {id: 'manju', pin: '3333'}));
+      const v = ok(await OFF('GET', '/api/staff/snapshot')).vehicles.find(x => x.vehicleNo === 'KA 02 HF 2290');
+      assert.equal(v.driverName, 'Ravi K'); assert.equal(v.driverPhone, '9800000001');
     });
 
-    let pid;
-    await step('book a pickup now: price from the AI estimate, auto-dispatch, arrival with OTP', async () => {
-      const bad = await A('POST', '/api/pickups', {type: 'wet', est: {}, when: 'now'});
-      assert.equal(bad.status, 400);
-      const r = await A('POST', '/api/pickups', {type: 'wet', est: {kg: 5, min: 4, max: 6, items: ['2 kitchen bags'], src: 'ai'}, veh: 'auto', when: 'now', addr: 'No. 24, 3rd Cross', photo: PNG});
-      assert.equal(r.status, 200); pid = r.data.id;
-      assert.equal(r.data.price, 40, 'Rs 20 for each kg short of 7'); assert.equal(r.data.status, 'finding');
-      await wait(3600);
-      let boot = await A('GET', '/api/me/bootstrap');
-      assert.equal(boot.data.pickup.status, 'onway'); assert.equal(boot.data.pickup.driver.name, 'Manjunath R.');
-      const arr = await STAFF('POST', '/api/staff/pickups/' + pid + '/arrive');
-      assert.equal(arr.data.status, 'arrived');
-      boot = await A('GET', '/api/me/bootstrap');
-      assert.ok(boot.data.notifs.some(n => n.tk === 'nt_bk_arr_t' && n.v.otp === boot.data.pickup.otp));
-    });
-    await step('the driver weighs it; the final price follows the real weight', async () => {
-      const r = await STAFF('POST', '/api/staff/pickups/' + pid + '/weigh', {kg: 7.5});
-      assert.equal(r.data.status, 'done'); assert.equal(r.data.finalKg, 7.5); assert.equal(r.data.finalPrice, 0);
-      const boot = await A('GET', '/api/me/bootstrap');
-      assert.ok(boot.data.notifs.some(n => n.tk === 'nt_wt_t'));
-    });
-    await step('citizen hands over a scheduled pickup after staff assigns it', async () => {
-      const r = await B('POST', '/api/pickups', {type: 'bulky', est: {kg: 40, min: 30, max: 60, src: 'size', size: 'l'}, veh: 'truck', when: 'tmr'});
-      assert.equal(r.data.status, 'scheduled'); assert.equal(r.data.price, 0);
-      assert.equal((await B('POST', '/api/pickups/' + r.data.id + '/handover')).status, 400, 'cannot hand over before it comes');
-      await STAFF('POST', '/api/staff/pickups/' + r.data.id + '/assign');
-      const h = await B('POST', '/api/pickups/' + r.data.id + '/handover');
-      assert.equal(h.data.status, 'done'); assert.equal(h.data.finalKg, null, 'final weight waits for the driver');
-      const w = await STAFF('POST', '/api/staff/pickups/' + r.data.id + '/weigh', {kg: 52});
-      assert.equal(w.data.finalKg, 52); assert.equal(w.data.finalPrice, 0);
-      assert.equal((await A('POST', '/api/pickups/' + r.data.id + '/cancel')).status, 404, 'cannot touch someone else\'s booking');
+    await step('each role only gets its own tools', async () => {
+      assert.equal((await DRV('GET', '/api/staff/citizens')).status, 403);
+      assert.equal((await MAR('POST', '/api/staff/citizens/U00001/verify', {approve: true})).status, 403);
+      assert.equal((await AGT('POST', '/api/staff/vehicles', {vehicleNo: 'KA 01 AA 1111'})).status, 403);
+      assert.equal((await AGT('POST', '/api/staff/settings', {sim: true})).status, 403);
+      assert.equal((await MAR('POST', '/api/staff/notices', {message: 'hello'})).status, 403);
+      assert.equal((await DRV('POST', '/api/staff/complaints/KT-0000-0001/step', {step: 1})).status, 403);
+      assert.equal((await AGT('POST', '/api/staff/gps', {lat: 12.9, lng: 77.5})).status, 403);
+      const d = ok(await DRV('GET', '/api/staff/snapshot'));
+      assert.equal(d.role, 'driver'); assert.equal(d.myVehicle.vehicleNo, 'KA 02 HF 2290'); assert.equal(d.myRoute.id, 'rt1');
+      assert.equal(d.complaints, undefined, 'drivers do not get complaints'); assert.equal(d.pending, undefined);
+      const m = ok(await MAR('GET', '/api/staff/snapshot'));
+      assert.ok(Array.isArray(m.complaints)); assert.equal(m.pending, undefined); assert.equal(m.callbacks, undefined);
     });
 
-    await step('sell recyclables: amount checked on the server, staff collects and pays', async () => {
-      const slot = Date.now() + 86400000;
-      const r = await A('POST', '/api/sales', {q: {news: 5, alu: 1, pet: 0, card: 0, hard: 0, books: 0}, slot, amt: 99999});
-      assert.equal(r.status, 200); assert.equal(r.data.amt, 5 * 14 + 90); assert.equal(r.data.kg, 6);
-      await STAFF('POST', '/api/staff/sales/' + r.data.id + '/collect', {kg: 6});
-      const p = await STAFF('POST', '/api/staff/sales/' + r.data.id + '/pay');
-      assert.equal(p.data.status, 'paid');
-      const boot = await A('GET', '/api/me/bootstrap');
-      assert.ok(boot.data.notifs.some(n => n.tk === 'nt_paid_t'));
+    await step('ID proofs: officer and agent can open them, driver and marshal cannot', async () => {
+      const r = ok(await AGT('GET', '/api/staff/citizens/U00001/id-photo'));
+      assert.equal(r.idType, 'voter');
+      const img = await AGT('GET', r.url);
+      assert.equal(img.status, 200); assert.equal(img.headers.get('content-type'), 'image/png');
+      assert.equal((await DRV('GET', r.url)).status, 403);
+      assert.equal((await MAR('GET', r.url)).status, 403);
+      assert.equal((await DRV('GET', '/api/staff/citizens/U00001/id-photo')).status, 403);
+      assert.equal((await A('GET', r.url)).status, 401, 'citizens cannot fetch photos');
     });
-    await step('call-back request is logged and closed by staff', async () => {
-      const r = await A('POST', '/api/callbacks', {text: 'The auto has not come for three days on 3rd Cross.', ai: {cat: 'missed', urgency: 'high', dept: 'Contractor', summary: 'No pickup for 3 days', advice: 'Keep waste covered'}});
-      assert.equal(r.status, 200); assert.match(r.data.id, /^KT-CB-\d{4}$/); assert.equal(r.data.cat, 'missed');
-      const c = await STAFF('POST', '/api/staff/callbacks/' + r.data.id + '/close', {note: 'Called, auto sent'});
-      assert.equal(c.data.status, 'called');
+
+    await step('agent verifies a citizen: home pin, street and route; the citizen is told', async () => {
+      const list = ok(await AGT('GET', '/api/staff/citizens?status=pending'));
+      assert.equal(list.length, 2);
+      assert.equal((await AGT('POST', '/api/staff/citizens/U00001/verify', {approve: true, routeId: 'nope'})).status, 400);
+      const v = ok(await AGT('POST', '/api/staff/citizens/U00001/verify', {approve: true, routeId: 'rt1', street: '2nd Cross', lat: HOME[0], lng: HOME[1]}));
+      assert.equal(v.verify.status, 'verified'); assert.deepEqual(v.home, HOME);
+      const b = ok(await A('GET', '/api/me/bootstrap'));
+      assert.equal(b.user.verified, true); assert.equal(b.user.routeId, 'rt1'); assert.equal(b.route.id, 'rt1'); assert.ok(b.route.path.length > 2);
+      assert.ok(b.notifs.find(n => n.tk === 'nt_ver_ok_t'));
+      assert.equal((await A('PATCH', '/api/me', {street: '9th Cross'})).data.street, '2nd Cross', 'the verified street stays');
     });
-    await step('route: start, then route alerts by the citizen\'s chosen channel (SMS)', async () => {
-      const r = await STAFF('POST', '/api/staff/route/start');
-      assert.ok(r.data.startedAt);
-      await wait(1500);
-      let boot = await A('GET', '/api/me/bootstrap');
-      assert.ok(boot.data.route && boot.data.route.startedAt === r.data.startedAt);
-      assert.ok(boot.data.notifs.some(n => n.tk === 'nt_start_t'), 'route start alert');
-      await wait(Math.max(0, r.data.startedAt + 90000 * (0.5966 - 5 / 45) - Date.now()) + 1500);
-      boot = await A('GET', '/api/me/bootstrap');
-      const five = boot.data.notifs.find(n => n.tk === 'nt_5_t');
-      assert.ok(five, '5-minute alert'); assert.equal(five.kind, 'sms');
-      assert.equal(boot.data.notifs.filter(n => n.tk === 'nt_5_t').length, 1, 'sent once');
+
+    await step('agent rejects an unclear proof with a reason; the citizen can send again', async () => {
+      assert.equal((await AGT('POST', '/api/staff/citizens/U00002/verify', {approve: false})).status, 400);
+      const v = ok(await AGT('POST', '/api/staff/citizens/U00002/verify', {approve: false, reason: 'Photo is blurred'}));
+      assert.equal(v.verify.status, 'rejected');
+      const b = ok(await B('GET', '/api/me/bootstrap'));
+      assert.equal(b.user.verify.reason, 'Photo is blurred'); assert.ok(b.notifs.find(n => n.tk === 'nt_ver_no_t'));
+      assert.equal(ok(await B('GET', '/api/me/track')).vehicle, null);
+      assert.equal(ok(await B('POST', '/api/me/verify', {idType: 'dl', photo: PNG})).verify.status, 'pending');
     });
-    await step('staff marks a spot cleaned; 3 new reports put it back under watch', async () => {
-      await STAFF('POST', '/api/staff/spots/y2', {k: 'r', cleaned: true});
-      for (let i = 0; i < 3; i++) await A('POST', '/api/complaints', {cat: 'dumping', placeMode: 'other', place: 'Lane behind the market, 2nd Main', details: 'cardboard ' + i});
-      const s = await STAFF('GET', '/api/staff/snapshot');
-      assert.equal(s.data.spots.find(x => x.id === 'y2').k, 'y');
+
+    await step('verified citizen sees their area truck: not started until the driver starts', async () => {
+      const t = ok(await A('GET', '/api/me/track'));
+      assert.equal(t.verified, true); assert.equal(t.route.id, 'rt1'); assert.equal(t.vehicle.vehicleNo, 'KA 02 HF 2290');
+      assert.equal(t.state, 'not_started'); assert.equal(t.vehicle.pos, null);
     });
-    await step('live updates stream reaches the right people', async () => {
-      const ctl = new AbortController();
-      const ck = await (async () => { const r = await fetch(BASE + '/api/stream'); return r.status; })();
-      assert.equal(ck, 401, 'stream needs a login');
-      ctl.abort();
+
+    await step('driver starts the run and shares GPS: the citizen gets "started", live position and ETA', async () => {
+      const run = ok(await DRV('POST', '/api/staff/run/start'));
+      assert.equal(run.source, 'gps'); assert.equal(run.routeId, 'rt1');
+      ok(await DRV('POST', '/api/staff/gps', {lat: FAR[0], lng: FAR[1], speed: 9, heading: 90, acc: 12}));
+      await until('the start alert', () => hasNotif(A, 'nt_start_t'));
+      const t = ok(await A('GET', '/api/me/track'));
+      assert.equal(t.state, 'running'); assert.equal(t.vehicle.pos.source, 'gps');
+      assert.ok(t.eta.min > 5 && t.eta.min < 20, 'about 10 minutes away: ' + t.eta.min);
+      assert.equal(await hasNotif(A, 'nt_5_t'), undefined, 'no 5-minute alert yet');
+      assert.equal(ok(await B('GET', '/api/me/track')).vehicle, null, 'unverified citizens still see no truck');
     });
-    await step('notifications marked read; logout ends the session', async () => {
-      await A('POST', '/api/notifications/read');
-      const boot = await A('GET', '/api/me/bootstrap');
-      assert.ok(boot.data.notifs.every(n => n.read));
-      await A('POST', '/api/auth/logout');
+
+    await step('the truck comes near: the 5-minute alert arrives once', async () => {
+      await wait(2600);   // positions are kept at most every 2.5 s per vehicle
+      ok(await DRV('POST', '/api/staff/gps', {lat: NEAR[0], lng: NEAR[1]}));
+      await until('the 5-minute alert', () => hasNotif(A, 'nt_5_t'));
+      const t = ok(await A('GET', '/api/me/track'));
+      assert.ok(t.eta.min <= 5); assert.equal(t.eta.near, true);
+      await wait(1700);
+      assert.equal((await notifs(A)).filter(n => n.tk === 'nt_5_t').length, 1);
+      const f = ok(await OFF('GET', '/api/staff/fleet'));
+      assert.equal(f.vehicles.find(v => v.vehicleNo === 'KA 02 HF 2290').pos.source, 'gps');
+      assert.equal(ok(await DRV('GET', '/api/staff/fleet')).vehicles.length, 1, 'a driver sees only their own vehicle');
+    });
+
+    await step('breakdown: only "broken" for drivers; the route\'s citizens are told at once', async () => {
+      assert.equal((await DRV('POST', '/api/staff/vehicles/KA 02 HF 3311/status', {status: 'broken'})).status, 403, 'not their vehicle');
+      assert.equal((await DRV('POST', '/api/staff/vehicles/KA 02 HF 2290/status', {status: 'ok'})).status, 403);
+      ok(await DRV('POST', '/api/staff/vehicles/KA 02 HF 2290/status', {status: 'broken', note: 'Clutch'}));
+      assert.ok(await hasNotif(A, 'nt_broken_t'));
+      const t = ok(await A('GET', '/api/me/track'));
+      assert.equal(t.state, 'broken'); assert.equal(t.eta, null);
+    });
+
+    await step('officer sends the spare: citizens switch to the new truck\'s tracker in real time', async () => {
+      assert.equal((await AGT('POST', '/api/staff/routes/rt1/vehicle', {vehicleNo: 'KA 02 HF 4120'})).status, 403);
+      assert.equal((await OFF('POST', '/api/staff/routes/rt1/vehicle', {vehicleNo: 'KA 02 HF 2290'})).status, 400, 'a broken vehicle cannot be sent');
+      ok(await OFF('POST', '/api/staff/routes/rt1/vehicle', {vehicleNo: 'KA 02 HF 4120'}));
+      assert.ok(await hasNotif(A, 'nt_newtruck_t'));
+      let t = ok(await A('GET', '/api/me/track'));
+      assert.equal(t.vehicle.vehicleNo, 'KA 02 HF 4120'); assert.equal(t.vehicle.replacedFrom, 'KA 02 HF 2290'); assert.equal(t.state, 'running');
+      ok(await OFF('POST', '/api/staff/staff', {id: 'kiran', name: 'Kiran', role: 'driver', pin: '4444', vehicleNo: 'KA 02 HF 4120'}));
+      ok(await DRV2('POST', '/api/staff/login', {id: 'kiran', pin: '4444'}));
+      ok(await DRV2('POST', '/api/staff/gps', {lat: NEAR[0], lng: NEAR[1] - 0.0004}));
+      t = ok(await A('GET', '/api/me/track'));
+      assert.equal(t.vehicle.pos.source, 'gps'); assert.ok(Math.abs(t.vehicle.pos.lng - (NEAR[1] - 0.0004)) < 1e-6);
+      assert.equal(ok(await DRV('GET', '/api/staff/snapshot')).myRoute, null, 'the broken truck is off the route');
+      ok(await OFF('POST', '/api/staff/vehicles/KA 02 HF 2290/status', {status: 'ok', note: 'Repaired'}));
+    });
+
+    await step('presentation mode: simulated trucks move on every route, then stop', async () => {
+      ok(await OFF('POST', '/api/staff/settings', {sim: true}));
+      const f = ok(await OFF('GET', '/api/staff/fleet'));
+      assert.equal(f.sim, true);
+      const v2 = f.vehicles.find(v => v.vehicleNo === 'KA 02 HF 3311');
+      assert.equal(v2.pos.source, 'sim'); assert.equal(v2.route, 'rt2');
+      const run2 = f.runs.find(r => r.routeId === 'rt2'); assert.equal(run2.source, 'sim');
+      await wait(400);
+      const v2b = ok(await OFF('GET', '/api/staff/fleet')).vehicles.find(v => v.vehicleNo === 'KA 02 HF 3311');
+      assert.ok(v2b.pos.lat !== v2.pos.lat || v2b.pos.lng !== v2.pos.lng, 'the simulated truck moves');
+      ok(await OFF('POST', '/api/staff/settings', {sim: false}));
+      const f2 = ok(await OFF('GET', '/api/staff/fleet'));
+      assert.ok(f2.runs.find(r => r.routeId === 'rt2').endedAt);
+    });
+
+    await step('citizen reports dumping from GPS with a photo; officer assigns it; marshal resolves with a photo', async () => {
+      const c = ok(await A('POST', '/api/complaints', {cat: 'dumping', placeMode: 'gps', lat: 12.9251, lng: 77.5247, details: 'Bags by the transformer', photo: PNG}));
+      assert.equal(c.lat, 12.9251); assert.equal(c.filedBy, 'citizen');
+      const snap = ok(await OFF('GET', '/api/staff/snapshot'));
+      const sc = snap.complaints.find(x => x.id === c.id);
+      assert.equal(sc.reporter.name, 'Lakshmi');
+      const ev = ok(await MAR('GET', '/api/staff/complaints/' + c.id + '/evidence'));
+      assert.match(ev.photo, /^\/api\/staff\/photos\//);
+      assert.equal((await DRV('GET', '/api/staff/complaints/' + c.id + '/evidence')).status, 403);
+      assert.equal((await AGT('POST', '/api/staff/complaints/' + c.id + '/assign', {staffId: 'manju'})).status, 403);
+      const a = ok(await OFF('POST', '/api/staff/complaints/' + c.id + '/assign', {staffId: 'manju'}));
+      assert.equal(a.assignee, 'manju'); assert.equal(a.step, 1);
+      ok(await MAR('POST', '/api/staff/complaints/' + c.id + '/step', {step: 2, note: 'On site'}));
+      const done = ok(await MAR('POST', '/api/staff/complaints/' + c.id + '/step', {step: 3, note: 'Cleared', photo: PNG}));
+      assert.equal(done.step, 3); assert.ok(done.resolvedAt);
+      assert.equal(done.events[done.events.length - 1].staffName, 'Manju'); assert.ok(done.events[done.events.length - 1].photoId);
+      assert.ok((await notifs(A)).filter(n => n.tk === 'nt_status_t').length >= 3);
+    });
+
+    await step('the public map shows reports without names; reports about a person stay off it', async () => {
+      assert.equal((await A('POST', '/api/complaints', {cat: 'person', placeMode: 'home'})).status, 400, 'proof needed');
+      ok(await A('POST', '/api/complaints', {cat: 'person', placeMode: 'home', who: 'resident', photo: PNG}));
+      const m = ok(await C('GET', '/api/map'));
+      assert.equal(m.mapReports.length, 1);
+      const raw = JSON.stringify(m.mapReports);
+      assert.ok(!raw.includes('Lakshmi') && !raw.includes('9876543210') && !raw.includes('U00001'));
+    });
+
+    await step('agent files a complaint for a phone caller', async () => {
+      const c = ok(await AGT('POST', '/api/staff/complaints', {phone: '9111111111', name: 'Caller', street: '5th Cross', cat: 'dumping', place: 'Near the metro pillar 112', details: 'Heap of bags'}));
+      assert.equal(c.filedBy, 'agent'); assert.equal(c.events[0].by, 'staff');
+    });
+
+    await step('places: officer adds, moves and deletes; marshal needs a photo to mark cleaned', async () => {
+      assert.equal((await MAR('POST', '/api/staff/spots', {name: {en: 'X'}, lat: 12.92, lng: 77.52})).status, 403);
+      assert.equal((await OFF('POST', '/api/staff/spots', {name: {en: 'Bin point'}})).status, 400, 'needs a pin');
+      const s = ok(await OFF('POST', '/api/staff/spots', {k: 'g', name: {en: 'New bin point'}, note: {en: 'Give dry waste here'}, lat: 12.9271, lng: 77.5222}));
+      assert.equal(s.name.kn, 'New bin point');
+      const moved = ok(await OFF('PUT', '/api/staff/spots/' + s.id, {k: 'g', name: {en: 'New bin point'}, lat: 12.9275, lng: 77.5222}));
+      assert.equal(moved.lat, 12.9275);
+      assert.equal((await MAR('POST', '/api/staff/spots/r1', {k: 'r', cleaned: true})).status, 400);
+      const r1 = ok(await MAR('POST', '/api/staff/spots/r1', {k: 'r', cleaned: true, photo: PNG}));
+      assert.ok(r1.cleanedAt && r1.cleanPhotoId);
+      assert.equal((await MAR('POST', '/api/staff/spots/r1', {k: 'g'})).status, 403);
+      ok(await OFF('DELETE', '/api/staff/spots/' + s.id));
+      assert.equal(ok(await A('GET', '/api/map')).spots.length, 8);
+    });
+
+    await step('three homes on a street report a missed auto: one alert to the team', async () => {
+      ok(await C('PATCH', '/api/me', {street: '2nd Cross'}));
+      ok(await A('POST', '/api/missed'));
+      ok(await A('POST', '/api/missed'));
+      ok(await B('POST', '/api/missed'));
+      const m = ok(await C('POST', '/api/missed'));
+      assert.equal(m.count, 3); assert.ok(m.alertedAt);
+      const s = ok(await OFF('GET', '/api/staff/snapshot'));
+      assert.equal(s.alerts.length, 1);
+      assert.equal(s.complaints.filter(c => c.cat === 'missed').length, 1);
+    });
+
+    await step('home pickup: auto-dispatch to a free vehicle (not the one on a route), arrival, weighing', async () => {
+      const p = ok(await A('POST', '/api/pickups', {type: 'dry', est: {kg: 12, src: 'size', size: 'm'}, veh: 'auto', when: 'now', lat: HOME[0], lng: HOME[1]}));
+      assert.equal(p.status, 'finding'); assert.deepEqual(p.home, HOME);
+      const on = await until('dispatch', async () => { const b = ok(await A('GET', '/api/me/bootstrap')); return b.pickup && b.pickup.status === 'onway' && b.pickup; });
+      assert.equal(on.vehicleNo, 'KA 02 MT 7710');
+      const t = ok(await A('GET', '/api/me/track'));
+      assert.equal(t.pickup.vehicleNo, 'KA 02 MT 7710'); assert.ok(t.pickup.pos);
+      await until('arrival', async () => (ok(await A('GET', '/api/me/bootstrap')).pickup || {}).status === 'arrived');
+      assert.ok(await hasNotif(A, 'nt_bk_arr_t'));
+      assert.equal((await DRV('POST', '/api/staff/pickups/' + p.id + '/weigh', {kg: 14})).status, 403, 'not on the driver\'s vehicle');
+      const w = ok(await OFF('POST', '/api/staff/pickups/' + p.id + '/weigh', {kg: 14}));
+      assert.equal(w.status, 'done'); assert.equal(w.finalKg, 14); assert.equal(w.finalPrice, SEED.priceFor(14));
+    });
+
+    await step('a pickup on a driver\'s vehicle waits for the driver to tap "arrived"', async () => {
+      ok(await OFF('POST', '/api/staff/staff', {id: 'mohan', name: 'Mohan', role: 'driver', pin: '5555', vehicleNo: 'KA 02 MT 7710'}));
+      const D3 = client(); ok(await D3('POST', '/api/staff/login', {id: 'mohan', pin: '5555'}));
+      const p = ok(await B('POST', '/api/pickups', {type: 'bulky', est: {kg: 40, src: 'size', size: 'l'}, veh: 'truck', when: 'eve', addr: '3, 2nd Cross'}));
+      assert.equal(p.status, 'scheduled');
+      const a = ok(await AGT('POST', '/api/staff/pickups/' + p.id + '/assign', {vehicleNo: 'KA 02 MT 7710'}));
+      assert.equal(a.status, 'onway'); assert.equal(a.driverId, 'mohan');
+      await wait(1300);
+      assert.equal(ok(await B('GET', '/api/me/bootstrap')).pickup.status, 'onway', 'no auto-arrival when a driver is linked');
+      const mine = ok(await D3('GET', '/api/staff/snapshot')).pickups;
+      assert.ok(mine.find(x => x.id === p.id && x.status === 'onway'));
+      assert.ok(mine.every(x => x.vehicleNo === 'KA 02 MT 7710'));
+      ok(await D3('POST', '/api/staff/pickups/' + p.id + '/arrive'));
+      const w = ok(await D3('POST', '/api/staff/pickups/' + p.id + '/weigh', {kg: 38.5}));
+      assert.equal(w.status, 'done'); assert.equal(w.finalKg, 38.5);
+    });
+
+    await step('recyclables: driver collects, officer pays, citizen is told', async () => {
+      const s = ok(await A('POST', '/api/sales', {q: {pet: 3, news: 5}, slot: Date.now() + 3600000}));
+      assert.equal(s.kg, 8);
+      const col = ok(await DRV('POST', '/api/staff/sales/' + s.id + '/collect', {kg: 7.5}));
+      assert.equal(col.status, 'collected'); assert.equal(col.collectedBy, 'ravi');
+      assert.equal((await DRV('POST', '/api/staff/sales/' + s.id + '/pay')).status, 403);
+      ok(await OFF('POST', '/api/staff/sales/' + s.id + '/pay'));
+      assert.ok(await hasNotif(A, 'nt_paid_t'));
+    });
+
+    await step('call-back requests are logged and closed by an agent', async () => {
+      const c = ok(await A('POST', '/api/callbacks', {text: 'The auto skipped our lane twice this week'}));
+      assert.equal(c.summary, '');
+      const cl = ok(await AGT('POST', '/api/staff/callbacks/' + c.id + '/close', {note: 'Spoke to her'}));
+      assert.equal(cl.status, 'called'); assert.equal(cl.handledBy, 'asha');
+    });
+
+    await step('notices reach the verified citizens of a route', async () => {
+      const n = ok(await AGT('POST', '/api/staff/notices', {routeId: 'rt1', message: 'No collection on Friday (festival).'}));
+      assert.equal(n.count, 1);
+      const got = await hasNotif(A, 'nt_notice_t');
+      assert.equal(got.v.msg, 'No collection on Friday (festival).');
+      assert.equal(await hasNotif(C, 'nt_notice_t'), undefined);
+    });
+
+    await step('fleet and routes: add, edit, delete; GPS trail becomes a route path', async () => {
+      assert.equal((await OFF('POST', '/api/staff/vehicles', {vehicleNo: 'x'})).status, 400);
+      const v = ok(await OFF('POST', '/api/staff/vehicles', {vehicleNo: 'ka 05 ab 1234', kind: 'truck', pickups: true}));
+      assert.equal(v.vehicleNo, 'KA 05 AB 1234');
+      const r = ok(await OFF('POST', '/api/staff/routes', {name: 'Block C', streets: ['7th Cross'], vehicleNo: 'KA 05 AB 1234', path: [[12.928, 77.52], [12.928, 77.523]]}));
+      assert.equal(r.pathXY.length, 2);
+      await wait(2600);
+      ok(await DRV2('POST', '/api/staff/gps', {lat: 12.9240, lng: 77.5200}));
+      const t2 = ok(await OFF('POST', '/api/staff/routes/rt1/trail'));
+      assert.equal(t2.path.length, 2);
+      assert.equal((await OFF('DELETE', '/api/staff/routes/rt1')).status, 400, 'citizens are on it');
+      ok(await OFF('DELETE', '/api/staff/routes/' + r.id));
+      ok(await OFF('DELETE', '/api/staff/vehicles/KA 05 AB 1234'));
+      assert.equal(ok(await OFF('GET', '/api/staff/fleet')).vehicles.length, 4);
+    });
+
+    await step('staff PIN change; the last ward officer cannot be removed', async () => {
+      assert.equal((await AGT('POST', '/api/staff/me/pin', {current: '0000', next: '9999'})).status, 400);
+      ok(await AGT('POST', '/api/staff/me/pin', {current: '2222', next: '9999'}));
+      const A2 = client(); assert.equal((await A2('POST', '/api/staff/login', {id: 'asha', pin: '2222'})).status, 401);
+      ok(await A2('POST', '/api/staff/login', {id: 'asha', pin: '9999'}));
+      assert.equal((await OFF('POST', '/api/staff/staff', {id: 'admin', name: 'Ward officer', role: 'officer', active: false})).status, 400);
+      ok(await OFF('POST', '/api/staff/staff', {id: 'manju', name: 'Manju', role: 'marshal', active: false}));
+      assert.equal((await MAR('GET', '/api/staff/snapshot')).status, 401, 'a removed staff member is logged out');
+    });
+
+    await step('live updates: stream says hello; the change feed lists new topics', async () => {
+      const ctrl = new AbortController();
+      const r = await fetch(BASE + '/api/stream', {headers: {cookie: ''}, signal: ctrl.signal});
+      assert.equal(r.status, 401); ctrl.abort();
+      const before = ok(await A('GET', '/api/changes?since=0'));
+      ok(await A('POST', '/api/notifications/read'));
+      const after = ok(await A('GET', '/api/changes?since=' + before.seq));
+      assert.ok(after.topics.includes('notif'));
+      const other = ok(await C('GET', '/api/changes?since=' + before.seq));
+      assert.ok(!other.topics.includes('notif'), 'another citizen does not hear about my inbox');
+    });
+
+    await step('AI routes answer "unavailable" without an API key; logout ends sessions', async () => {
+      assert.equal((await A('POST', '/api/ai/photo', {})).status, 503);
+      ok(await A('POST', '/api/auth/logout'));
       assert.equal((await A('GET', '/api/me/bootstrap')).status, 401);
+      ok(await OFF('POST', '/api/staff/logout'));
+      assert.equal((await OFF('GET', '/api/staff/snapshot')).status, 401);
     });
-    await step('AI routes answer "unavailable" without an API key', async () => {
-      const r = await STAFF('POST', '/api/ai/spot', {id: 'y1', lang: 'en'});
-      assert.equal(r.status, 503); assert.equal(r.data.error.code, 'na');
+
+    await step('a database from the old demo build is kept aside and replaced', async () => {
+      const {DatabaseSync} = require('node:sqlite');
+      const {openStore} = require('../server/store-sqlite.js');
+      const dir = path.join(TMP, 'old'); fs.mkdirSync(dir, {recursive: true});
+      const f = path.join(dir, 'kasatrace.db');
+      const old = new DatabaseSync(f); old.exec('CREATE TABLE users (id TEXT PRIMARY KEY); INSERT INTO users VALUES (\'U1\');'); old.close();
+      const st = openStore({file: f, uploads: path.join(dir, 'up')});
+      assert.equal(st.db.prepare('PRAGMA user_version').get().user_version, 2);
+      assert.equal(st.db.prepare('SELECT COUNT(*) AS n FROM users').get().n, 0);
+      assert.ok(fs.readdirSync(dir).some(n => /^kasatrace\.v0-backup-\d+\.db$/.test(n)));
+      st.close();
     });
-    console.log(`\nAll ${passed} checks passed.`);
-    srv.close(); process.exit(0);
+
+    console.log(`\n${passed} checks passed`);
   } catch (e) {
     console.error('\nFAILED after ' + passed + ' checks:', e);
-    srv.close(); process.exit(1);
+    process.exitCode = 1;
+  } finally {
+    srv.close(); server.store.close();
+    setTimeout(() => process.exit(process.exitCode || 0), 100);
   }
 })();

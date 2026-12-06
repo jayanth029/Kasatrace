@@ -1,13 +1,15 @@
 {
   "name": "kasatrace",
-  "version": "2.0.0",
-  "description": "KasaTrace: trace the cause, not the culprit. Citizen app, staff panel and backend for Bengaluru's garbage blackspots (Team Invictus, HackBites 4.0).",
+  "version": "3.0.0",
+  "description": "KasaTrace: trace the cause, not the culprit. Citizen and staff website with live garbage-truck tracking for Bengaluru's garbage blackspots (Team Invictus, HackBites 4.0).",
   "private": true,
   "license": "MIT",
   "main": "server/index.js",
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server/index.js",
-    "test": "node --disable-warning=ExperimentalWarning tests/api.test.js",
+    "tunnel": "cloudflared tunnel --url http://localhost:8080",
+    "test": "node --disable-warning=ExperimentalWarning tests/api.test.js && node --disable-warning=ExperimentalWarning tests/ai-mock.test.js",
+    "test:browser": "node --disable-warning=ExperimentalWarning tests/browser.test.js && node tests/local.test.js",
     "db:reset": "node -e \"require('fs').rmSync('server/data',{recursive:true,force:true});console.log('Deleted server/data. The next start creates a fresh database.')\""
   },
   "engines": {
