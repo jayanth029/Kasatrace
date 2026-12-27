@@ -32,6 +32,7 @@ let n = 0; const ok = m => console.log('  ok  ' + (++n) + '. ' + m);
   const errors = [];
   async function page(name, opts){
     const ctx = await browser.newContext(Object.assign({viewport: {width: 1280, height: 860}}, opts || {}));
+    await ctx.route('**/config.js', r => r.fulfill({contentType: 'text/javascript', body: 'window.KTConfig = {};'}));   // without your Google Maps key: google-map.test.js covers Google
     const p = await ctx.newPage();
     p.on('pageerror', e => errors.push(name + ' pageerror: ' + e.message));
     p.on('console', m => { const t = m.text(); if (m.type() === 'error' && !/fonts\.(googleapis|gstatic)|tile\.openstreetmap|ERR_(NAME|CONNECTION|TUNNEL|INTERNET|PROXY|FAILED)|Failed to load resource|status of 40[01]/.test(t)) errors.push(name + ' console: ' + t); });
