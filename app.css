@@ -424,7 +424,11 @@ textarea.field{resize:vertical}
 div.km-mk{cursor:inherit;pointer-events:none}
 .km-mk>*{position:absolute;left:0;top:0;transform:translate(-50%,-50%)}
 .km-mk.anim{transition:transform 2.8s linear}
-.km-moving .km-mk.anim{transition:none}
+.km-moving .km-mk.anim,.km-still .km-mk.anim{transition:none}
+.km-gbox{position:absolute;inset:0;isolation:isolate}
+.km-google .km-tiles{display:none}
+.km-gbox>div{width:100%;height:100%}
+.km-load{position:absolute;inset:0;display:grid;place-items:center;color:var(--brand)}
 .km-ui{pointer-events:none}
 .km-zoom{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;border-radius:12px;overflow:hidden;box-shadow:var(--shadow);pointer-events:auto;border:1px solid var(--line)}
 .km-zoom button{width:42px;height:42px;border:0;background:var(--surface);color:var(--ink);font:700 1.35rem/1 var(--body);padding:0}

@@ -9,7 +9,7 @@
     "start": "node --disable-warning=ExperimentalWarning server/index.js",
     "tunnel": "cloudflared tunnel --url http://localhost:8080",
     "test": "node --disable-warning=ExperimentalWarning tests/api.test.js && node --disable-warning=ExperimentalWarning tests/ai-mock.test.js",
-    "test:browser": "node --disable-warning=ExperimentalWarning tests/browser.test.js && node tests/local.test.js",
+    "test:browser": "node --disable-warning=ExperimentalWarning tests/browser.test.js && node tests/local.test.js && node tests/google-map.test.js",
     "db:reset": "node -e \"require('fs').rmSync('server/data',{recursive:true,force:true});console.log('Deleted server/data. The next start creates a fresh database.')\""
   },
   "engines": {

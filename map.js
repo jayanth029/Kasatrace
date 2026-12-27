@@ -1,6 +1,8 @@
-/* KasaTrace map: a small street map with no outside libraries.
-   With tiles on it shows OpenStreetMap (pan, zoom, pinch); without them, or if tiles cannot load,
-   it shows the drawn RR Nagar map that the app supplies. Markers and lines use latitude/longitude either way. */
+/* KasaTrace map: every map on the website, citizen and staff, comes from here. It shows one of three:
+     google  Google Maps, when config.js has a key
+     tiles   OpenStreetMap: no key, or Google cannot load or refuses the key
+     drawn   the drawn RR Nagar map that the app supplies: tiles are off, or cannot load
+   Markers and lines use latitude/longitude in all three. */
 (function(){
 'use strict';
 const TS = 256, MINZ = 3, MAXZ = 19;
@@ -17,10 +19,63 @@ function unproject(x, y, z){
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const okLL = p => p && isFinite(+p[0]) && isFinite(+p[1]) && Math.abs(+p[0]) <= 90 && Math.abs(+p[1]) <= 180;
 
+/* ---------- Google Maps ---------- */
+const GKEY = String((window.KTConfig || {}).googleMapsKey || '').trim();
+const GMAXZ = 21, GWAIT = 8000;
+let gmaps = null;                     // google.maps, once it has loaded
+let gState = GKEY ? 'idle' : 'off';   // idle, loading, ready; slow: still loading after GWAIT; off: no key, or not usable on this visit
+const gUsers = new Set();             // the maps on the screen that use Google or wait for it
+const spare = [];                     // Google maps that left the screen, ready to be shown again
+
+function loadGoogle(){
+  if (gState !== 'idle') return;
+  gState = 'loading';
+  window.gm_authFailure = () => googleOff(true);   // Google calls this by name when it refuses the key
+  window.ktGoogleReady = () => google.maps.importLibrary('maps').then(() => {
+    if (gState === 'off') return;
+    gmaps = google.maps; gState = 'ready'; [...gUsers].forEach(u => u.start());
+  }, () => googleOff());
+  const s = document.createElement('script');
+  s.async = true; s.onerror = () => googleOff();
+  s.src = 'https://maps.googleapis.com/maps/api/js?' + new URLSearchParams({key: GKEY, v: 'weekly', loading: 'async', callback: 'ktGoogleReady', region: 'IN', language: document.documentElement.lang || 'en'});
+  document.head.appendChild(s);
+  setTimeout(() => { if (gState === 'loading'){ gState = 'slow'; [...gUsers].forEach(u => u.leave()); } }, GWAIT);   // the next map tries Google again
+}
+function googleOff(keyProblem){
+  if (gState === 'off') return;
+  gState = 'off'; spare.length = 0;
+  console.warn('KasaTrace: the map shows OpenStreetMap, because ' + (keyProblem ? 'Google did not accept the key in config.js. Google\'s own message above says why: often it is the key\'s website restriction, billing, or the Maps JavaScript API not being enabled.' : 'Google Maps could not load.'));
+  [...gUsers].forEach(u => u.leave());
+}
+/* Google bills each map it makes, and the app rebuilds its screens often. So a map that leaves the screen is kept and
+   shown again by the next one: usually one Google map for a whole visit, however many screens show it. */
+function takeGoogle(el, center, zoom){
+  const scheme = document.documentElement.dataset.mode === 'dark' ? 'DARK' : 'LIGHT';   // cannot change once the map is made
+  const view = {center: {lat: center[0], lng: center[1]}, zoom}, i = spare.findIndex(x => x.scheme === scheme);
+  if (i >= 0){ const g = spare.splice(i, 1)[0]; el.prepend(g.box); g.map.moveCamera(view); return g; }
+  const box = document.createElement('div'), div = document.createElement('div');
+  box.className = 'km-gbox'; box.appendChild(div); el.prepend(box);
+  const g = {box, scheme, user: null, panes: null};   // user: the screen that shows it now
+  g.map = new gmaps.Map(div, Object.assign({colorScheme: scheme, backgroundColor: getComputedStyle(el).backgroundColor, disableDefaultUI: true, clickableIcons: false,
+    gestureHandling: 'greedy', minZoom: MINZ, maxZoom: GMAXZ}, view));
+  const moved = () => { const c = g.map.getCenter(); if (g.user && c) g.user.moved([c.lat(), c.lng()], g.map.getZoom()); };
+  g.map.addListener('center_changed', moved); g.map.addListener('zoom_changed', moved);
+  g.map.addListener('click', e => { if (g.user) g.user.tap(e.latLng.lat(), e.latLng.lng()); });
+  g.ov = new gmaps.OverlayView();     // carries our markers and lines, so they move with the map
+  g.ov.onAdd = () => { g.panes = g.ov.getPanes(); if (g.user) g.user.attach(); };
+  g.ov.draw = () => { if (g.user) g.user.draw(); };
+  g.ov.onRemove = () => {};
+  g.ov.setMap(g.map);
+  // for some problems, such as billing, Google does not call gm_authFailure: it darkens the map and adds a dialog with this help link
+  new MutationObserver(() => { if (div.querySelector('a[href*="/javascript/error-messages"]')) googleOff(true); }).observe(div, {childList: true});
+  return g;
+}
+
 function create(el, opts){
   opts = Object.assign({center: [12.9268, 77.5212], zoom: 15, tiles: true, toXY: null, drawn: null, onTap: null, label: 'Map', attribution: true}, opts || {});
   let center = opts.center.slice(), zoom = Math.round(opts.zoom), W = 0, H = 0, raf = 0, dead = false;
-  let mode = opts.tiles ? 'tiles' : 'drawn', tileOk = 0, tileBad = 0, fitted = false;
+  let mode = !opts.tiles ? 'drawn' : gState === 'off' || gState === 'slow' ? 'tiles' : 'google', tileOk = 0, tileBad = 0, fitted = false;
+  let g = null, placedFor = '';   // the Google map shown here, and the view its markers were last placed for
   let markers = [], lines = [], picking = false;
   el.classList.add('km'); el.innerHTML = '';
   el.setAttribute('role', 'region'); el.setAttribute('aria-label', opts.label);
@@ -33,13 +88,40 @@ function create(el, opts){
   const tileEls = new Map();
 
   function setMode(m){
-    mode = m; el.classList.toggle('km-drawn', m === 'drawn'); el.classList.toggle('km-tiled', m === 'tiles');
+    mode = m; el.classList.toggle('km-drawn', m === 'drawn'); el.classList.toggle('km-tiled', m === 'tiles'); el.classList.toggle('km-google', m === 'google');
     tilesL.innerHTML = ''; tileEls.clear();
     if (m === 'drawn') tilesL.innerHTML = opts.drawn ? opts.drawn() : '';
-    ui.innerHTML = (m === 'tiles' ? `<div class="km-zoom"><button type="button" data-z="1" aria-label="Zoom in">+</button><button type="button" data-z="-1" aria-label="Zoom out">−</button></div>` : '')
+    ui.innerHTML = (m !== 'drawn' ? `<div class="km-zoom"><button type="button" data-z="1" aria-label="Zoom in">+</button><button type="button" data-z="-1" aria-label="Zoom out">−</button></div>` : '')
+      + (m === 'google' ? '<span class="km-load"><span class="spin"></span></span>' : '')
       + (opts.attribution && m === 'tiles' ? `<a class="km-attr" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>` : '');
+    if (m === 'google') el.removeAttribute('tabindex'); else el.tabIndex = 0;   // Google's map takes the keyboard itself
     draw();
   }
+
+  /* ---------- this map on Google Maps ---------- */
+  const user = {
+    start(){
+      if (dead || g || mode !== 'google') return;
+      g = takeGoogle(el, center, zoom); g.user = user; placedFor = '';
+      g.map.setOptions({draggableCursor: picking ? 'crosshair' : null});
+      const w = ui.querySelector('.km-load'); if (w) w.remove();
+      if (g.panes){ user.attach(); draw(); }
+    },
+    attach(){ g.panes.overlayLayer.appendChild(linesL); g.panes.overlayMouseTarget.appendChild(marksL); },
+    draw(){   // Google asks for this often; markers only need placing again when the map's own pixels have moved
+      const c = opts.center, k = pos(c[0], c[1]).concat(pos(c[0] + 0.01, c[1] + 0.01)).join();
+      if (k !== placedFor){ placedFor = k; draw(); }
+    },
+    moved(c, z){ center = c; zoom = z; },
+    tap(lat, lng){ if (opts.onTap) opts.onTap({lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6}); },
+    leave(){ if (dead || mode !== 'google') return; dropGoogle(); zoom = Math.min(MAXZ, Math.round(zoom)); setMode('tiles'); }
+  };
+  function dropGoogle(){
+    gUsers.delete(user); if (!g) return;
+    el.insertBefore(linesL, ui); el.insertBefore(marksL, ui);
+    g.user = null; g.box.remove(); if (gState !== 'off') spare.push(g); g = null;
+  }
+  const canPlace = () => mode !== 'google' || !!(g && g.panes);
 
   /* ---------- where things go ---------- */
   function origin(){ const c = project(center[0], center[1], zoom); return [c[0] - W / 2, c[1] - H / 2]; }
@@ -48,6 +130,7 @@ function create(el, opts){
       if (!xy) xy = opts.toXY ? opts.toXY(lat, lng) : [0, 0];
       return [xy[0] / 360 * W, xy[1] / 460 * H];
     }
+    if (mode === 'google'){ const q = g.ov.getProjection().fromLatLngToDivPixel({lat: +lat, lng: +lng}); return [q.x, q.y]; }
     const o = origin(), p = project(lat, lng, zoom);
     return [p[0] - o[0], p[1] - o[1]];
   }
@@ -79,6 +162,7 @@ function create(el, opts){
     for (const [k, img] of tileEls) if (!want.has(k)){ img.remove(); tileEls.delete(k); }
   }
   function drawLines(){
+    if (!canPlace()) return;
     linesL.setAttribute('width', W); linesL.setAttribute('height', H); linesL.setAttribute('viewBox', `0 0 ${W} ${H}`);
     linesL.innerHTML = lines.filter(l => Array.isArray(l.path) && l.path.length > 1).map(l => {
       // the drawn map has its own street positions for a line (xy), when the app gives them
@@ -92,6 +176,7 @@ function create(el, opts){
   }
   const mkEls = new Map();
   function drawMarkers(){
+    if (!canPlace()) return;
     const keep = new Set();
     markers.forEach(m => {
       if (!okLL([m.lat, m.lng])) return;
@@ -100,6 +185,7 @@ function create(el, opts){
       if (!e){
         e = document.createElement(m.onClick ? 'button' : 'div');
         e.className = 'km-mk'; if (m.onClick) e.type = 'button';
+        if (g && m.onClick) gmaps.OverlayView.preventMapHitsFrom(e);   // a tap on a marker is not a tap on the map
         mkEls.set(m.id, e); marksL.appendChild(e);
         e._html = null;
       }
@@ -114,7 +200,8 @@ function create(el, opts){
     });
     for (const [id, e] of mkEls) if (!keep.has(id)){ e.remove(); mkEls.delete(id); }
   }
-  function draw(){ if (dead) return; W = el.clientWidth; H = el.clientHeight; drawTiles(); drawLines(); drawMarkers(); }
+  // when the view changes, a truck jumps to its place with the map; it only glides when it has really moved (setMarkers)
+  function draw(){ if (dead) return; W = el.clientWidth; H = el.clientHeight; marksL.classList.add('km-still'); drawTiles(); drawLines(); drawMarkers(); }
   const drawSoon = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw(); }); };
 
   /* ---------- moving the map ---------- */
@@ -129,6 +216,11 @@ function create(el, opts){
     tilesL.innerHTML = ''; tileEls.clear();
     drawSoon();
   }
+  function showView(){   // put the current center and zoom on the screen
+    if (g) g.map.moveCamera({center: {lat: center[0], lng: center[1]}, zoom});
+    else { tilesL.querySelectorAll('.km-tile').forEach(n => n.remove()); tileEls.clear(); }
+    draw();
+  }
   function panBy(dx, dy){
     if (mode !== 'tiles') return;
     const c = project(center[0], center[1], zoom);
@@ -137,7 +229,7 @@ function create(el, opts){
   }
   const pts = new Map(); let moved = 0, pinch0 = 0, start = null;
   el.addEventListener('pointerdown', e => {
-    if (e.target.closest('.km-ui') || e.target.closest('button.km-mk')) return;
+    if (mode === 'google' || e.target.closest('.km-ui') || e.target.closest('button.km-mk')) return;
     pts.set(e.pointerId, [e.clientX, e.clientY]);
     if (pts.size === 1){ moved = 0; start = [e.clientX, e.clientY]; }
     if (pts.size === 2){ const [a, b] = [...pts.values()]; pinch0 = Math.hypot(a[0] - b[0], a[1] - b[1]); }
@@ -185,8 +277,7 @@ function create(el, opts){
     }
   }, {passive: false});
   el.addEventListener('dblclick', e => { if (mode !== 'tiles') return; const r = el.getBoundingClientRect(); setZoom(zoom + 1, e.clientX - r.left, e.clientY - r.top); });
-  ui.addEventListener('click', e => { const b = e.target.closest('[data-z]'); if (b) setZoom(zoom + (+b.dataset.z)); });
-  el.tabIndex = 0;
+  ui.addEventListener('click', e => { const b = e.target.closest('[data-z]'); if (!b) return; if (g) g.map.setZoom(zoom + (+b.dataset.z)); else setZoom(zoom + (+b.dataset.z)); });
   el.addEventListener('keydown', e => {
     if (mode !== 'tiles') return;
     const k = {ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60]}[e.key];
@@ -198,16 +289,17 @@ function create(el, opts){
   if (ro) ro.observe(el); else window.addEventListener('resize', drawSoon);
 
   setMode(mode);
+  if (mode === 'google'){ gUsers.add(user); loadGoogle(); if (gState === 'ready') queueMicrotask(user.start); }   // after the app has set the view and markers
   return {
     el,
     get mode(){ return mode; },
-    setMarkers(list){ markers = (list || []).filter(m => m && okLL([m.lat, m.lng])); drawMarkers(); },
+    setMarkers(list){ markers = (list || []).filter(m => m && okLL([m.lat, m.lng])); marksL.classList.remove('km-still'); drawMarkers(); },
     setLines(list){ lines = list || []; drawLines(); },
-    setView(c, z){ if (okLL(c)) center = [+c[0], +c[1]]; if (z != null) zoom = Math.max(MINZ, Math.min(MAXZ, Math.round(z))); tilesL.querySelectorAll('.km-tile').forEach(n => n.remove()); tileEls.clear(); draw(); },
+    setView(c, z){ if (okLL(c)) center = [+c[0], +c[1]]; if (z != null) zoom = Math.max(MINZ, Math.min(mode === 'google' ? GMAXZ : MAXZ, Math.round(z))); showView(); },
     /** Fit these points on screen (once, unless force). */
     fit(points, force, maxZ){
       if (fitted && !force) return; fitted = true;
-      const P = (points || []).filter(okLL); if (!P.length || mode !== 'tiles'){ draw(); return; }
+      const P = (points || []).filter(okLL); if (!P.length || mode === 'drawn'){ draw(); return; }
       W = el.clientWidth || 360; H = el.clientHeight || 300;
       let z = maxZ || 17;
       for (; z > MINZ; z--){
@@ -217,14 +309,13 @@ function create(el, opts){
       const xs = P.map(p => project(p[0], p[1], z));
       const cx = (Math.min(...xs.map(a => a[0])) + Math.max(...xs.map(a => a[0]))) / 2, cy = (Math.min(...xs.map(a => a[1])) + Math.max(...xs.map(a => a[1]))) / 2;
       zoom = z; center = unproject(cx, cy, z);
-      tilesL.querySelectorAll('.km-tile').forEach(n => n.remove()); tileEls.clear();
-      draw();
+      showView();
     },
     refit(){ fitted = false; },
     redraw: draw,
     view: () => ({center: center.slice(), zoom}),
-    setPicking(on){ picking = !!on; el.classList.toggle('km-picking', picking); },
-    destroy(){ dead = true; if (ro) ro.disconnect(); cancelAnimationFrame(raf); el.innerHTML = ''; el.classList.remove('km', 'km-drawn', 'km-tiled'); }
+    setPicking(on){ picking = !!on; el.classList.toggle('km-picking', picking); if (g) g.map.setOptions({draggableCursor: picking ? 'crosshair' : null}); },
+    destroy(){ dead = true; dropGoogle(); if (ro) ro.disconnect(); cancelAnimationFrame(raf); el.innerHTML = ''; el.classList.remove('km', 'km-drawn', 'km-tiled', 'km-google'); }
   };
 }
 
