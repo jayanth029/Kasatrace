@@ -733,9 +733,10 @@ function msgHtml(m, i){
   return `<div class="msg bot"${m.live ? ' id="m-live"' : ''}><span class="mtx">${txt ? esc(txt) : `<i class="typing">${t('thinking')}</i>`}</span>${acts}</div>`;
 }
 const sugg = () => `<div class="sugg">${[1, 2, 3, 4].map(i => `<button class="chip" data-act="chat-q" data-v="${i}">${t('q' + i)}</button>`).join('')}</div>`;
+const chatHtml = () => `<div class="msgs-in">${helloHtml()}${U.chat.map(msgHtml).join('')}${U.chat.length ? '' : sugg()}</div>`;
 function renderChat(){
   const box = $('#msgs'); if (!box) return;
-  box.innerHTML = helloHtml() + U.chat.map(msgHtml).join('') + (U.chat.length ? '' : sugg());
+  box.innerHTML = chatHtml();
   box.scrollTop = box.scrollHeight;
   const sb = $('.composer .send'); if (sb) sb.disabled = U.chatBusy;
   const ta = $('#chat-in'); if (ta && ta.value !== U.chatDraft){ ta.value = U.chatDraft; autosize(ta); }
@@ -1034,7 +1035,7 @@ function vCallback(){
 }
 function vHelp(){
   return `<main class="chat" id="screen"><div class="chat-strip${aiOn() ? '' : ' off'}" data-noread>${aiOn() ? ic('spark') + t('chat_sub') : ic('alert') + t('ai_offline')}</div>
-<div class="msgs" id="msgs" aria-live="polite"><div class="msgs-in">${helloHtml()}${U.chat.map(msgHtml).join('')}${U.chat.length ? '' : sugg()}</div></div>
+<div class="msgs" id="msgs" aria-live="polite">${chatHtml()}</div>
 <div class="cb-link"><button class="linkbtn" data-act="open" data-v="callback">${ic('phone')}${t('chat_callback')}</button></div>
 <form class="composer" data-form="chat">${micBtn('chat-in')}<textarea id="chat-in" rows="1" data-bind="chatDraft" placeholder="${esc(tt('chat_ph'))}" aria-label="${esc(tt('chat_ph'))}">${esc(U.chatDraft)}</textarea><button class="ibtn send" type="submit" aria-label="${esc(tt('send'))}"${U.chatBusy ? ' disabled' : ''}>${ic('send')}</button></form></main>`;
 }
