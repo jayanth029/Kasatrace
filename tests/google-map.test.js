@@ -104,11 +104,21 @@ srv.listen(0, '127.0.0.1', async () => {
     await click(G, '.tabbar [data-v="home"]'); await click(G, '#hero [data-v="verify"]');
     const vm = G.locator('[data-map="verify"]'); await vm.waitFor(); await vm.scrollIntoViewIfNeeded(); const box = await vm.boundingBox();
     await vm.click({position: {x: box.width * 0.4, y: box.height * 0.6}}); await G.waitForSelector('[data-map="verify"] .km-pin');
-    const pin = await G.evaluate(() => { const a = document.querySelector('[data-map="verify"]').getBoundingClientRect(), b = document.querySelector('[data-map="verify"] .km-mk').getBoundingClientRect(); return [(b.left - a.left) / a.width, (b.top - a.top) / a.height]; });
+    const pin = await G.evaluate(() => { const a = document.querySelector('[data-map="verify"]').getBoundingClientRect(), b = document.querySelector('[data-map="verify"] .km-mk:has(.km-pin)').getBoundingClientRect(); return [(b.left - a.left) / a.width, (b.top - a.top) / a.height]; });
     assert.ok(Math.abs(pin[0] - 0.4) < 0.01 && Math.abs(pin[1] - 0.6) < 0.01, 'pin at ' + pin);
     ok('a tap on the Google map places the home pin at that spot');
 
-    for (const f of ['g', 'r', 'y', 'all']){ await click(G, '.tabbar [data-v="map"]'); await click(G, `[data-act="filter"][data-v="${f}"]`); await click(G, '.tabbar [data-v="home"]'); }
+    await G.evaluate(async () => { const C = (n, a) => window.KTData.call(n, a); await C('saveProfile', {name: 'Meena', street: '3rd Cross', address: ''}); await C('reportMissed'); });
+    await click(G, '.tabbar [data-v="map"]'); await click(G, '[data-act="filter"][data-v="missed"]'); await G.waitForSelector('[data-map="map"] .km-gbox .km-miss');
+    const far = await G.evaluate(() => {   // its line, against where Google itself puts that part of the route
+      const g = window.__googleMaps[0], o = g.origin(), m = window.KTSeed.streetOnRoute('3rd Cross', window.KTSeed.ROUTES), line = [...document.querySelectorAll('[data-map="map"] polyline')].pop().getAttribute('points').split(' ').map(p => p.split(',').map(Number));
+      return Math.max(...m.path.map((p, i) => { const q = window.KTMap.project(p[0], p[1], g.z); return Math.hypot(line[i][0] - (q[0] - o[0]), line[i][1] - (q[1] - o[1])); }));
+    });
+    assert.ok(far < 1, 'the street is ' + far + ' px off');
+    await click(G, '[data-map="map"] .km-miss'); assert.match(await G.locator('.sheet').innerText(), /3rd Cross/); await click(G, '.sheet [data-act="close"]');
+    ok('a street with a missed pickup is marked at its place on the Google map, and a tap on its sign opens the details');
+
+    for (const f of ['missed', 'g', 'r', 'y', 'rep', 'all']){ await click(G, '.tabbar [data-v="map"]'); await click(G, `[data-act="filter"][data-v="${f}"]`); await click(G, '.tabbar [data-v="home"]'); }
     assert.equal(await made(G), 1);
     await click(G, '.topbar [data-act="open"][data-v="settings"]'); await click(G, '[data-act="mode"][data-v="dark"]'); await click(G, '.tabbar [data-v="map"]'); await G.waitForSelector('.km-gbox .km-spot');
     assert.equal(await made(G), 2); assert.equal(await G.evaluate(() => window.__googleMaps[1].o.colorScheme), 'DARK'); assert.equal(G.asked.length, 1);

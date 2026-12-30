@@ -88,7 +88,7 @@ async function step(name, fn){ await fn(); passed++; console.log('  ok  ' + name
       const m = ok(await A('GET', '/api/map'));
       assert.equal(m.spots.length, 8);
       assert.ok(m.spots.every(s => typeof s.lat === 'number' && typeof s.lng === 'number'));
-      assert.equal(m.mapReports.length, 0);
+      assert.equal(m.mapReports.length, 0); assert.deepEqual(m.missedStreets, []);
       assert.ok(m.spots.every(s => s.r7.every(n => n === 0)));
       assert.deepEqual(m.ward.center, SEED.WARD.center);
     });
@@ -366,6 +366,51 @@ async function step(name, fn){ await fn(); passed++; console.log('  ok  ' + name
       const s = ok(await OFF('GET', '/api/staff/snapshot'));
       assert.equal(s.alerts.length, 1);
       assert.equal(s.complaints.filter(c => c.cat === 'missed').length, 1);
+    });
+
+    await step('the public map marks the street where the pickup was missed: how many reports, never who sent them', async () => {
+      const m = ok(await client()('GET', '/api/map')), s = m.missedStreets[0], route = SEED.ROUTES.find(r => r.streets.includes('2nd Cross'));
+      assert.equal(m.missedStreets.length, 1); assert.equal(s.street, '2nd Cross'); assert.deepEqual(s.r7, [0, 0, 0, 0, 0, 0, 3]);
+      assert.equal(s.step, 1); assert.equal(s.open, true); assert.ok(s.alertedAt);
+      assert.ok(s.path.length > 1 && s.path.every(p => SEED.project(route.path, p).d < 1), 'marked along its route');
+      assert.deepEqual(Object.keys(s).sort(), ['alertedAt', 'id', 'open', 'path', 'r7', 'step', 'street', 'xy']);
+      assert.equal(m.mapReports.filter(r => r.cat === 'missed').length, 0, 'the alert is the marked street, not a pin at the home of whoever reported last');
+      const me = ok(await A('GET', '/api/me/bootstrap')); assert.equal(me.missed.street, s.id, 'her own street is known as hers');
+    });
+
+    await step('a report sent from home is near the home on the public map, never at it; the ward office sees the exact place', async () => {
+      const c = ok(await A('POST', '/api/complaints', {cat: 'other', placeMode: 'home', details: 'Smell'})), home = ok(await A('GET', '/api/me/bootstrap')).user.home;
+      assert.deepEqual([c.lat, c.lng], home);
+      const m = ok(await client()('GET', '/api/map')), r = m.mapReports.find(x => x.id === c.id);
+      const off = SEED.dist([r.lat, r.lng], home); assert.ok(off > 5 && off < 250, 'it is ' + off + ' m away');
+      const raw = JSON.stringify(m); for (const secret of [String(home[0]), String(home[1]), 'Lakshmi', '9876543210', 'U00001', '14, 2nd Cross']) assert.ok(!raw.includes(secret), 'the public map gives away ' + secret);
+      const o = ok(await OFF('GET', '/api/staff/snapshot')).complaints.find(x => x.id === c.id); assert.deepEqual([o.lat, o.lng], home);
+    });
+
+    await step('a street that no route lists may be an address someone typed: only the office and the call centre see it', async () => {
+      const N = client(); await login(N, '9000000077'); ok(await N('PATCH', '/api/me', {street: 'Behind the temple, house 12'})); ok(await N('POST', '/api/missed'));
+      const sees = async cl => JSON.stringify(ok(await cl('GET', '/api/staff/snapshot'))).includes('house 12');
+      assert.ok(!JSON.stringify(ok(await client()('GET', '/api/map'))).includes('house 12'));
+      assert.ok(!JSON.stringify(ok(await B('GET', '/api/me/bootstrap'))).includes('house 12'));
+      assert.deepEqual([await sees(OFF), await sees(AGT), await sees(MAR), await sees(DRV)], [true, true, false, false]);
+      const d = ok(await DRV('GET', '/api/staff/snapshot')).missedStreets.find(x => x.street === '2nd Cross');
+      assert.equal(d.routeId, 'rt1'); assert.equal(d.complaintId, undefined);
+      // with a confirmed home near a route, that part of the route is marked, without the name and without a trace of it
+      const typed = 'Behind the temple, house 12', at = [12.9241, 77.5226]; ok(await N('POST', '/api/me/verify', {method: 'gps', lat: at[0], lng: at[1], acc: 10, street: typed}));
+      const raw = ok(await client()('GET', '/api/map')), s = raw.missedStreets.find(x => !x.street), me = ok(await N('GET', '/api/me/bootstrap'));
+      assert.ok(SEED.pathLen(s.path) >= 150, 'a stretch, not a point'); assert.ok(!JSON.stringify(raw).includes('house 12')); assert.notEqual(s.id, 'm' + SEED.hash(SEED.norm(typed)).toString(36));
+      assert.equal(me.missed.street, s.id, 'their own street is known as theirs');
+      ok(await OFF('POST', '/api/staff/citizens/' + me.user.id + '/verify', {action: 'remove', reason: 'End of this check'}));
+    });
+
+    await step('street names: "3rd Cross Road" is 3rd Cross, "13rd Cross" is not; each street gets its own part of the route', async () => {
+      const on = s => (SEED.listedStreet(s, SEED.ROUTES) || {}).name;
+      assert.deepEqual(['3rd Cross Road', ' 3RD  cross, Block A', '1st Main'].map(on), ['3rd Cross', '3rd Cross', '1st Main']);
+      assert.deepEqual(['13rd Cross', '21st Cross', '', 'Somewhere'].map(on), [undefined, undefined, undefined, undefined]);
+      for (const r of SEED.ROUTES){
+        const at = r.streets.map(s => { const m = SEED.streetOnRoute(s, SEED.ROUTES); assert.equal(m.routeId, r.id); assert.equal(m.xy.length, m.path.length); return SEED.project(r.path, SEED.pointAt(m.path, SEED.pathLen(m.path) / 2)).s; });
+        assert.deepEqual(at, at.slice().sort((a, b) => a - b), 'in the order the truck drives');
+      }
     });
 
     await step('home pickup: auto-dispatch to a free vehicle (not the one on a route), arrival, weighing', async () => {
