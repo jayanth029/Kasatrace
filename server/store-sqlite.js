@@ -196,10 +196,10 @@ function openStore(opts){
 
     /* missed pickups */
     async addMissed(m){ run('INSERT INTO missed_reports (id, day, street, street_key, user_id, at, simulated) VALUES (?, ?, ?, ?, ?, ?, ?)', m.id, m.day, m.street, m.streetKey, m.uid, m.at, B(m.sim)); },
-    async listMissed(f){ return all('SELECT * FROM missed_reports WHERE day = ? AND street_key = ? ORDER BY at', f.day, f.streetKey).map(r => ({id: r.id, day: r.day, street: r.street, streetKey: r.street_key, uid: r.user_id, at: r.at, sim: !!r.simulated})); },
+    async listMissed(f){ return (f.since ? all('SELECT * FROM missed_reports WHERE day >= ? ORDER BY at', f.since) : all('SELECT * FROM missed_reports WHERE day = ? AND street_key = ? ORDER BY at', f.day, f.streetKey)).map(r => ({id: r.id, day: r.day, street: r.street, streetKey: r.street_key, uid: r.user_id, at: r.at, sim: !!r.simulated})); },
     async getAlert(day, sk){ const r = get('SELECT * FROM missed_alerts WHERE day = ? AND street_key = ?', day, sk); return r && {day: r.day, streetKey: r.street_key, street: r.street, at: r.at, complaintId: r.complaint_id}; },
     async saveAlert(a){ run('INSERT OR IGNORE INTO missed_alerts (day, street_key, street, at, complaint_id) VALUES (?, ?, ?, ?, ?)', a.day, a.streetKey, a.street, a.at, a.complaintId || null); },
-    async listAlerts(f){ return all('SELECT * FROM missed_alerts WHERE day = ? ORDER BY at', f.day).map(r => ({day: r.day, streetKey: r.street_key, street: r.street, at: r.at, complaintId: r.complaint_id})); },
+    async listAlerts(f){ return (f.since ? all('SELECT * FROM missed_alerts WHERE day >= ? ORDER BY at', f.since) : all('SELECT * FROM missed_alerts WHERE day = ? ORDER BY at', f.day)).map(r => ({day: r.day, streetKey: r.street_key, street: r.street, at: r.at, complaintId: r.complaint_id})); },
 
     /* fleet and routes */
     async listVehicles(){ return all('SELECT * FROM vehicles ORDER BY vehicle_no').map(vehicleOf); },
