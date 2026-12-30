@@ -73,6 +73,13 @@ srv.listen(0, '127.0.0.1', async () => {
     await A.screenshot({path: path.join(SHOTS, 'citizen-tracking-hi.png')});
     ok('with simulated trucks on, her area truck moves on the map, marked "Simulated"');
 
+    await click(A, '.tabbar [data-v="help"]');
+    await A.fill('#chat-in', 'How do I report dumping?'); await click(A, '.composer .send');
+    await A.waitForFunction(() => document.querySelectorAll('#msgs .msg').length === 3 && !document.querySelector('#msgs .typing'));
+    const [hello, mine, answer, col] = await A.evaluate(() => [...document.querySelectorAll('#msgs .msg'), document.querySelector('.msgs-in') || document.querySelector('#msgs')].map(e => { const r = e.getBoundingClientRect(); return {left: r.left, right: r.right, top: r.top, bottom: r.bottom}; }));
+    if (mine.top - hello.bottom < 8 || answer.top - mine.bottom < 8 || Math.abs(mine.right - col.right) > 1 || mine.left - col.left < 40) throw new Error('the chat lost its layout after a message: ' + JSON.stringify({hello, mine, answer, col}));
+    ok('the chat keeps its layout after a message: space between the bubbles, hers on the right');
+
     if (errors.length) throw new Error(errors.join('\n'));
     console.log(`\n${n} browser-only checks passed`);
   } catch (e){ console.error('\nFAILED after ' + n + ' checks:', e); if (errors.length) console.error(errors.join('\n')); process.exitCode = 1; }
