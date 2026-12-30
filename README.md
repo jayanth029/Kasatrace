@@ -13,7 +13,7 @@ In **English, Hindi and Kannada**, built for ages 18 to 75: large text, read-alo
 1. **Confirm your home, no ID needed.** Stand at home and tap *Use my current location*. If the phone's location is accurate to 100 m and close to a collection route, your home is confirmed at once and linked to that route's truck. If the phone can't share its location, tap your home on the map instead; the ward office checks that pin first. Your exact location is seen only by ward officials, never on the public map.
 2. **Your area truck, live.** Confirmed homes see their own area's truck moving on the street map, with "reaches your home in about N minutes", a start alert and a 5-minute alert. If the truck breaks down, you are told at once, and when the ward office sends another truck, the map follows the new one.
 3. **Report a problem** with a photo and "My location now". Track it as staff act on it, and get a 7-day "still clean?" check.
-4. **Waste map** on OpenStreetMap: green = give waste here, red = cleaned, no dumping, yellow = watched. Citizens' reports appear as anonymous pins.
+4. **Waste map** on Google Maps (OpenStreetMap until you add a key): green = give waste here, red = cleaned, no dumping, yellow = watched. Citizens' reports appear as anonymous pins.
 5. **Book a pickup**: snap a photo and AI estimates the weight. Free from 7 kg; Rs 20 for each kg short of 7. The vehicle shows on the map on its way, and the driver's weighed kg sets the final price.
 6. **The auto didn't come**: when 3 homes on a street report it, the collection team is alerted.
 7. **Sell recyclables**, paid by UPI after weighing, and **KasaMitra**, the AI helper.
@@ -96,9 +96,17 @@ Good to know:
 |---|---|---|---|
 | **Laptop server** (above) | On with your Claude API key | SQLite on the laptop, shared by everyone with the link | OpenStreetMap |
 | **Claude-hosted link** | On (Claude) | The page's Claude database, shared and live. The page owner opens the staff version in any role. | Drawn map of the ward; turn on simulated trucks to see them move |
-| **Any static host** (GitHub Pages, or opening `index.html`) | Offline answers | This browser only (staff: admin / 4321) | OpenStreetMap |
+| **Any static host** (Netlify, GitHub Pages, or opening `index.html`) | Offline answers | This browser only (staff: admin / 4321) | Google Maps with your key, otherwise OpenStreetMap |
 
 **AI on the server (optional).** Copy `.env.example` to `.env` and set `ANTHROPIC_API_KEY` (from console.anthropic.com). This turns on the photo check, weight estimate, cause analysis, call-back sorting and KasaMitra chat. Without a key everything else works, and KasaMitra gives offline answers.
+
+**Google Maps (optional).** Paste a Google Maps key into `config.js`. Every map, citizen and staff, then uses Google Maps; without a key, or if Google refuses it, the site shows OpenStreetMap.
+
+- To try it without a billing account, get a [Maps Demo Key](https://developers.google.com/maps/documentation/javascript/demo-key): free, 100 requests a day, for testing only. For real use, [create a key](https://developers.google.com/maps/documentation/javascript/get-api-key) with billing on.
+- Visitors' browsers can see the key. Before using a key with billing, limit it in the Google Cloud console: *Websites* to your site's address (for example `https://kasatrace.netlify.app/*`), and *API restrictions* to the Maps JavaScript API. A demo key cannot be limited, but it cannot be charged for either: when its daily requests run out, the site shows OpenStreetMap until the next day.
+- A visit normally uses one map load, however many map screens are opened.
+- Still seeing OpenStreetMap after adding a key? The browser console says why.
+- The laptop server's security policy allows only OpenStreetMap, so maps stay on OpenStreetMap there.
 
 To start again with an empty database: `npm run db:reset`. A database from the earlier demo build is moved aside automatically the first time this version starts.
 
@@ -107,7 +115,8 @@ To start again with an empty database: `npm run db:reset`. A database from the e
 ```
 index.html  app.css  i18n.js  app.js    the citizen version (about 500 strings in en/hi/kn)
 staff.js  staff.css                     the staff version: one screen set per role
-map.js                                  the street map (OpenStreetMap tiles, or the drawn ward map), no outside libraries
+config.js                               your Google Maps key
+map.js                                  every map: Google Maps, OpenStreetMap tiles, or the drawn ward map
 data.js                                 picks the backend: the server, Claude's database, or this browser
 shared/service.js                       every business rule, run by all three backends
 shared/seed.js                          the ward, the 8 starting places, starter vehicles and routes, rates, map geometry
@@ -124,7 +133,7 @@ tests/                                  API, AI, browser and browser-only tests
 
 ```bash
 npm test                 # 36 API checks (citizen, 4 staff roles, home confirmation by location, GPS, breakdowns, privacy) + 5 AI request checks
-npm run test:browser     # 16 checks in real browsers: citizen, officer, driver, agent and marshal at once; plus browser-only mode (needs Playwright)
+npm run test:browser     # 17 checks in real browsers: citizen, officer, driver, agent and marshal at once; plus browser-only and Google Maps modes (needs Playwright)
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/postgres/schema.sql -f db/postgres/test.sql   # PostgreSQL rules and row-level security
 ```
 

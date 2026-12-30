@@ -45,6 +45,10 @@ body.staff-mode .site{height:auto;min-height:100vh;min-height:100dvh}
 body.staff-mode .site-bar{position:sticky;top:0}
 @media (max-width:420px){.site-brand small{display:none}.site-switch a{padding:0 12px}}
 
+/* Netlify lays its own badge over the bottom right corner of free sites: 200 px wide, 61 px high, above everything.
+   While it is there, whatever you can tap keeps clear of it. */
+body:has(#nl-badge-frame){--badge:62px}
+
 /* bars and screens */
 .topbar{flex:none;display:flex;align-items:center;gap:2px;padding:6px 8px 6px 10px;background:var(--surface);border-bottom:1px solid var(--line);min-height:58px}
 .topbar h1{flex:1;margin:0 6px;font:700 1.12rem/1.1 var(--head);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
@@ -69,9 +73,11 @@ body.staff-mode .site-bar{position:sticky;top:0}
   .shell>.tabbar .tab-ic{width:46px;height:36px;border-radius:12px}
   .shell>.topbar{grid-column:2;grid-row:1}
   .shell>.screen,.shell>.chat{grid-column:2;grid-row:2;min-height:0}
-  .wrap{padding:24px 24px 40px}
+  .wrap{padding:24px 24px max(40px,var(--badge,0px))}
+  .chat>.composer{padding-bottom:max(10px,var(--badge,0px))}
 }
-.tabbar{flex:none;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:var(--surface);border-top:1px solid var(--line);padding:4px 4px 6px}
+.tabbar{flex:none;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:var(--surface);border-top:1px solid var(--line);padding:4px 4px max(6px,var(--badge,0px))}
+@media (min-width:600px) and (max-width:899px){body:has(#nl-badge-frame) .tabbar{padding:4px 202px 6px 4px}}   /* room beside the badge, not above it: a phone on its side has little height */
 .tab{border:0;background:none;color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px 1px;border-radius:12px;font:700 .72rem/1.15 var(--body);text-align:center;min-height:58px}
 .tab-ic{width:54px;height:30px;border-radius:15px;display:grid;place-items:center}
 .tab .ic{width:24px;height:24px}
@@ -130,7 +136,7 @@ textarea.field{resize:vertical}
 @keyframes drop{from{transform:translateY(-24px);opacity:0}}
 
 /* welcome and login */
-.welcome{flex:1;overflow-y:auto;padding:22px 20px 28px}
+.welcome{flex:1;overflow-y:auto;padding:22px 20px max(28px,var(--badge,0px))}
 .wcol{max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
 .brandrow{display:flex;align-items:center;gap:10px;font:800 1.55rem/1 var(--head)}
 .brandrow .sp{flex:1}
@@ -256,7 +262,7 @@ textarea.field{resize:vertical}
 
 /* sheets, toasts, call */
 .scrim{position:fixed;inset:0;background:rgba(4,16,10,.5);z-index:40;display:flex;align-items:flex-end;animation:fade .2s ease}
-.sheet{background:var(--surface);width:100%;max-height:88%;overflow-y:auto;border-radius:26px 26px 0 0;padding:8px 18px 22px;animation:up .28s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column;gap:12px}
+.sheet{background:var(--surface);width:100%;max-height:88%;overflow-y:auto;border-radius:26px 26px 0 0;padding:8px 18px max(22px,var(--badge,0px));animation:up .28s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column;gap:12px}
 .sheet p{margin:0}
 .grab{width:44px;height:5px;border-radius:3px;background:var(--line);margin:4px auto 2px;flex:none}
 .sh-head{display:flex;gap:12px;align-items:center}
@@ -424,7 +430,11 @@ textarea.field{resize:vertical}
 div.km-mk{cursor:inherit;pointer-events:none}
 .km-mk>*{position:absolute;left:0;top:0;transform:translate(-50%,-50%)}
 .km-mk.anim{transition:transform 2.8s linear}
-.km-moving .km-mk.anim{transition:none}
+.km-moving .km-mk.anim,.km-still .km-mk.anim{transition:none}
+.km-gbox{position:absolute;inset:0;isolation:isolate}
+.km-google .km-tiles{display:none}
+.km-gbox>div{width:100%;height:100%}
+.km-load{position:absolute;inset:0;display:grid;place-items:center;color:var(--brand)}
 .km-ui{pointer-events:none}
 .km-zoom{position:absolute;right:10px;top:10px;display:flex;flex-direction:column;border-radius:12px;overflow:hidden;box-shadow:var(--shadow);pointer-events:auto;border:1px solid var(--line)}
 .km-zoom button{width:42px;height:42px;border:0;background:var(--surface);color:var(--ink);font:700 1.35rem/1 var(--body);padding:0}

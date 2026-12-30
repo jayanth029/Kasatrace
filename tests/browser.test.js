@@ -32,6 +32,7 @@ let n = 0; const ok = m => console.log('  ok  ' + (++n) + '. ' + m);
   const errors = [];
   async function page(name, opts){
     const ctx = await browser.newContext(Object.assign({viewport: {width: 1280, height: 860}}, opts || {}));
+    await ctx.route('**/config.js', r => r.fulfill({contentType: 'text/javascript', body: 'window.KTConfig = {};'}));   // without your Google Maps key: google-map.test.js covers Google
     const p = await ctx.newPage();
     p.on('pageerror', e => errors.push(name + ' pageerror: ' + e.message));
     p.on('console', m => { const t = m.text(); if (m.type() === 'error' && !/fonts\.(googleapis|gstatic)|tile\.openstreetmap|ERR_(NAME|CONNECTION|TUNNEL|INTERNET|PROXY|FAILED)|Failed to load resource|status of 40[01]/.test(t)) errors.push(name + ' console: ' + t); });
@@ -229,6 +230,17 @@ let n = 0; const ok = m => console.log('  ok  ' + (++n) + '. ' + m);
     await click(C, '#sw-cit');
     await C.waitForSelector('.tabbar');
     ok('settings let the citizen keep their street up to date; the switch moves between citizen and staff versions');
+
+    // a stand-in for the badge that Netlify lays over the bottom right corner of free sites
+    await click(C, '.tabbar [data-v="help"]');
+    await C.evaluate(() => { const f = document.createElement('iframe'); f.id = 'nl-badge-frame'; f.style.cssText = 'position:fixed;right:0;bottom:0;border:0;width:202px;height:64px;z-index:2147483645;clip-path:path("M 3 3 H 189 V 51 H 3 Z")'; document.body.append(f); });
+    for (const [width, height] of [[390, 844], [844, 390], [1280, 800]]){
+      await C.setViewportSize({width, height}); await wait(200);
+      const under = await C.evaluate(() => [...document.querySelectorAll('.tabbar .tab, .composer button')].filter(e => { const r = e.getBoundingClientRect(), at = [.1, .5, .9]; return at.some(x => at.some(y => (document.elementFromPoint(r.left + x * r.width, r.top + y * r.height) || {}).id === 'nl-badge-frame')); }).map(e => e.getAttribute('aria-label') || e.innerText.trim()));
+      if (under.length) throw new Error(`Netlify's badge covers ${under.join(', ')} at ${width}x${height}`);
+    }
+    await C.evaluate(() => document.querySelector('#nl-badge-frame').remove()); await C.setViewportSize({width: 390, height: 844});
+    ok('the bottom buttons and the chat\'s Send button stay clear of Netlify\'s badge, on a phone, a phone on its side and a computer');
 
     for (const t of ['places', 'fleet', 'notices', 'settings']){ await click(O, `.sx-tabs [data-v="${t}"]`); await wait(400); await shot(O, '13-officer-' + t); }
     ok('officer screens for places, fleet and routes, notices and settings open');

@@ -9,7 +9,7 @@ flowchart LR
   subgraph Site["One website (index.html)"]
     A[app.js<br/>citizen version, en/hi/kn]
     S[staff.js<br/>staff version, 4 roles]
-    M[map.js<br/>OpenStreetMap or drawn map]
+    M[map.js<br/>Google Maps, OpenStreetMap or drawn map]
   end
   P[Drivers' phones<br/>staff version, GPS] -->|position every few seconds| API
   A --> D[data.js<br/>picks a backend]
@@ -134,7 +134,7 @@ All bodies are JSON. Citizens and staff log in with separate HttpOnly cookies. E
 - `cloudflared tunnel --url http://localhost:8080` gives a free `https://….trycloudflare.com` address with no account. The address changes each time it restarts.
 - The link holds back `text/event-stream` responses, so the website waits 4 seconds for the stream's first message and otherwise polls `GET /api/changes` every 2.5 seconds. Truck positions are fetched every 3 seconds either way.
 - Phones share their location only on HTTPS pages (or on `localhost`). The link is HTTPS, so drivers can share GPS through it.
-- The server reads `X-Forwarded-Proto` to mark cookies Secure, and its Content Security Policy allows only its own files plus OpenStreetMap tiles.
+- The server reads `X-Forwarded-Proto` to mark cookies Secure, and its Content Security Policy allows only its own files plus OpenStreetMap tiles, so maps served from it use OpenStreetMap even with a Google Maps key in `config.js`.
 
 ## Security and privacy
 

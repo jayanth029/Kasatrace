@@ -22,6 +22,7 @@ srv.listen(0, '127.0.0.1', async () => {
   const BASE = 'http://127.0.0.1:' + srv.address().port;
   const browser = await pw.chromium.launch();
   const ctx = await browser.newContext({viewport: {width: 1280, height: 860}, geolocation: {latitude: 12.9233, longitude: 77.5207}, permissions: ['geolocation']});
+  await ctx.route('**/config.js', r => r.fulfill({contentType: 'text/javascript', body: 'window.KTConfig = {};'}));   // without your Google Maps key: google-map.test.js covers Google
   const A = await ctx.newPage(), S = await ctx.newPage();
   const errors = [];
   for (const [nm, p] of [['citizen', A], ['staff', S]]){
