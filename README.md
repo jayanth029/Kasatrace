@@ -133,7 +133,7 @@ tests/                                  API, AI, browser and browser-only tests
 
 ```bash
 npm test                 # 36 API checks (citizen, 4 staff roles, home confirmation by location, GPS, breakdowns, privacy) + 5 AI request checks
-npm run test:browser     # 16 checks in real browsers: citizen, officer, driver, agent and marshal at once; plus browser-only and Google Maps modes (needs Playwright)
+npm run test:browser     # 17 checks in real browsers: citizen, officer, driver, agent and marshal at once; plus browser-only and Google Maps modes (needs Playwright)
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/postgres/schema.sql -f db/postgres/test.sql   # PostgreSQL rules and row-level security
 ```
 
