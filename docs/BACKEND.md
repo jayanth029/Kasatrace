@@ -66,7 +66,8 @@ Citizens log in with a mobile number and a code (1234 until an SMS provider is c
 | **Breakdown and replacement.** A driver (or the officer) marks a vehicle broken down: the route's citizens are told. The officer sends another vehicle: the route, today's run and every citizen's tracking switch to it at once, and citizens are told. | `staffVehicleStatus`, `staffReplaceVehicle` |
 | A report about a person needs a photo or video. House, vehicle or staff IDs and proof photos are **evidence**: officials only. | `fileComplaint` |
 | A report at a map place adds a sighting to it. A cleaned (red) place turns yellow again after 3 sightings in 7 days. A marshal needs a photo to mark a place cleaned. | `fileComplaint`, `staffSetSpot` |
-| The public map shows anonymous reports from the last 7 days: no name, phone, details or photo, and never reports about a person or a staff member. | `mapReportsView` |
+| The public map shows anonymous reports from the last 7 days: no name, phone, details or photo, and never reports about a person or a staff member. A report sent from home goes on the nearest collection route, rounded to 100 m, under the street name the route lists: never at the home. | `mapReportsView`, `publicPlace` |
+| **Streets where the pickup was missed** are on every map for 7 days: reports a day, the state of the alert, and the stretch of the route to mark; never who reported. Confirmed homes on the street show which stretch (its ends are rounded). Without any, the street gets its share of the route that lists it, in the order the truck drives, so the place is approximate. Only officers and call-centre agents see a street that no route lists: a citizen typed it, and it could be an address. | `missedStreets`, `streetOnRoute` |
 | Complaint steps only move forward: submitted, assigned, in progress, resolved. Each step is logged with who did it, and the citizen is told. Resolving starts the 7-day clean check. | `staffSetStep`, `staffAssign` |
 | "The auto didn't come": one report per home per day. At 3 homes on one street, the collection team is alerted once, a complaint opens, and every home on the street is told. | `reportMissed` |
 | Pickup price: Rs 20 for each kg short of 7 kg; free from 7 kg. "Now" pickups get a free pickup vehicle automatically (a vehicle covering a route is the last choice). A pickup on a driver's vehicle arrives when the driver taps "arrived" or their GPS is within 60 m. The driver's weighed kg sets the final price. | `bookPickup`, `tickPickups`, `staffPickup` |
@@ -111,7 +112,7 @@ All bodies are JSON. Citizens and staff log in with separate HttpOnly cookies. E
 | `POST /api/complaints`, `POST /api/missed` | citizen | Report (with GPS or a place); "the auto didn't come" |
 | `POST /api/pickups`, `/api/pickups/:id/cancel`, `/api/pickups/:id/handover` | citizen | Book, cancel, hand over |
 | `POST /api/sales`, `POST /api/callbacks`, `POST /api/notifications/read` | citizen | Recyclables, call-back request, mark notifications read |
-| `GET /api/map` | anyone | Public map: places, 7-day counts, anonymous reports |
+| `GET /api/map` | anyone | Public map: places, 7-day counts, anonymous reports, streets where the pickup was missed |
 | `POST /api/ai/:kind` (`photo`, `weigh`, `spot`, `callback`, `chat`) | citizen or staff | AI, only with `ANTHROPIC_API_KEY`; limited per person per hour |
 | `GET /api/stream`, `GET /api/changes?since=` | citizen or staff | Live updates: Server-Sent Events, or a change feed to poll where a link buffers the stream |
 | `POST /api/staff/login` `{id, pin}`, `/api/staff/logout`, `GET /api/staff/me`, `POST /api/staff/me/pin` | staff | Log in and out, change own PIN |

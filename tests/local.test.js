@@ -73,6 +73,19 @@ srv.listen(0, '127.0.0.1', async () => {
     await A.screenshot({path: path.join(SHOTS, 'citizen-tracking-hi.png')});
     ok('with simulated trucks on, her area truck moves on the map, marked "Simulated"');
 
+    await click(A, '.tabbar [data-v="map"]'); await A.waitForSelector('[data-map="map"] .km-spot');
+    await click(A, '[data-act="filter"][data-v="missed"]');
+    if (await A.locator('[data-map="map"] .km-miss, [data-map="map"] .km-spot').count()) throw new Error('nothing was missed yet, so nothing should be marked');
+    await click(A, '.screen [data-act="missed"]');
+    await A.waitForSelector('[data-map="map"] .km-miss >> text=3rd Cross');
+    await click(A, '[data-map="map"] .km-miss'); await A.waitForSelector('.sheet >> text=3rd Cross'); await click(A, '.sheet [data-act="close"]');
+    await A.screenshot({path: path.join(SHOTS, 'missed-street-hi.png')});
+    for (const [open, map] of [['.tabbar [data-v="kasa"]', 'kasa'], ['.tabbar [data-v="map"]', 'map']]){ await click(A, open); if (map === 'map') await click(A, '[data-act="filter"][data-v="all"]'); await A.waitForSelector(`[data-map="${map}"] .km-miss`); await A.waitForSelector(`[data-map="${map}"] .km-spot`); }
+    await S.bringToFront(); await click(S, '.sx-tabs [data-v="live"]'); await S.waitForSelector('[data-smap="live"] .km-miss >> text=3rd Cross');
+    await click(S, '[data-layer="missed"]'); if (await S.locator('[data-smap="live"] .km-miss').count()) throw new Error('the officer cannot switch the missed pickups off'); await click(S, '[data-layer="missed"]');
+    await A.bringToFront();
+    ok('she reports a missed pickup from the Map tab: her street is marked on the citizen maps and on the officer\'s live map');
+
     await click(A, '.tabbar [data-v="help"]');
     await A.fill('#chat-in', 'How do I report dumping?'); await click(A, '.composer .send');
     await A.waitForFunction(() => document.querySelectorAll('#msgs .msg').length === 3 && !document.querySelector('#msgs .typing'));

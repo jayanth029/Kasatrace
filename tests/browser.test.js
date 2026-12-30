@@ -231,6 +231,26 @@ let n = 0; const ok = m => console.log('  ok  ' + (++n) + '. ' + m);
     await C.waitForSelector('.tabbar');
     ok('settings let the citizen keep their street up to date; the switch moves between citizen and staff versions');
 
+    await C.waitForSelector('#s-street'); await C.fill('#s-street', '3rd Cross'); await C.locator('#s-street').blur(); await wait(1000);
+    await click(C, '.tabbar [data-v="home"]'); await click(C, '#screen [data-act="missed"]');
+    await click(C, '[data-act="see-missed"]'); await C.waitForSelector('[data-map="map"] .km-miss >> text=3rd Cross');
+    await shot(C, '14-citizen-missed');
+    await click(C2, '.tabbar [data-v="map"]'); await C2.waitForSelector('[data-map="map"] .km-miss >> text=3rd Cross', {timeout: 10000});
+    if (/Shantha|9845012345/.test(await C2.content())) throw new Error('a neighbour can see who reported');
+    await D.waitForSelector('[data-smap="drive"] .km-miss >> text=3rd Cross', {timeout: 10000});
+    await click(O, '.sx-tabs [data-v="live"]'); await O.waitForSelector('[data-smap="live"] .km-miss >> text=3rd Cross', {timeout: 10000});
+    ok('a missed pickup marks the street on the maps of a neighbour, the driver and the officer, without a name');
+
+    // while a pin is being placed, the waste map must not catch the tap
+    await click(C2, '[data-act="open"][data-v="settings"]'); await click(C2, '.place[data-v="verify"]'); await click(C2, '[data-act="vf-edit"]');
+    await C2.waitForSelector('[data-map="verify"] .km-miss'); const pm = C2.locator('[data-map="verify"]'); await pm.scrollIntoViewIfNeeded(); await wait(300);
+    const on = await C2.evaluate(() => { const m = document.querySelector('[data-map="verify"]').getBoundingClientRect(); return [...document.querySelectorAll('[data-map="verify"] .km-spot, [data-map="verify"] .km-miss')].map(e => { const r = e.getBoundingClientRect(); return {x: r.left + r.width / 2 - m.left, y: r.top + r.height / 2 - m.top}; }).find(p => p.x > 20 && p.x < m.width - 60 && p.y > 20 && p.y < m.height - 30); });
+    if (!on) throw new Error('no sign in view to tap on');
+    await pm.click({position: on}); await C2.waitForSelector('[data-map="verify"] .km-pin');
+    const at = await C2.evaluate(() => { const m = document.querySelector('[data-map="verify"]').getBoundingClientRect(), r = document.querySelector('[data-map="verify"] .km-mk:has(.km-pin)').getBoundingClientRect(); return {x: r.left - m.left, y: r.top - m.top}; });
+    if (Math.hypot(at.x - on.x, at.y - on.y) > 3 || await C2.locator('.sheet').count()) throw new Error('the pin went to ' + JSON.stringify(at) + ' instead of ' + JSON.stringify(on));
+    ok('a tap on a sign of the waste map still places the home pin, right there');
+
     // a stand-in for the badge that Netlify lays over the bottom right corner of free sites
     await click(C, '.tabbar [data-v="help"]');
     await C.evaluate(() => { const f = document.createElement('iframe'); f.id = 'nl-badge-frame'; f.style.cssText = 'position:fixed;right:0;bottom:0;border:0;width:202px;height:64px;z-index:2147483645;clip-path:path("M 3 3 H 189 V 51 H 3 Z")'; document.body.append(f); });

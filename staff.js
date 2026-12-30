@@ -36,7 +36,7 @@ const COLORS = ['#0B7A47', '#2563EB', '#B45309', '#7C3AED', '#DB2777', '#0E7490'
 
 const Z = {on: false, who: null, tab: null, snap: null, fleet: null, err: '', msg: '', loading: false, again: false, pending: false,
   inp: {}, files: {}, ev: {}, ai: {}, busy: {}, confirm: '', cf: 'open', pf: 'active', vf: 'pending', vq: '', citizens: null,
-  layers: {spots: true, complaints: true, pickups: true}, sel: null,
+  layers: {spots: true, missed: true, complaints: true, pickups: true}, sel: null,
   login: {id: '', pin: '', err: ''}, ver: null, place: null, rt: null, veh: null, sf: null, caller: null, pin: null, rates: null, sched: null,
   unwatch: null, timer: null, ftimer: null};
 const G = {on: false, watch: null, beat: null, last: null, sent: 0, ok: 0, err: '', sendErr: '', wake: null};
@@ -227,19 +227,34 @@ function vMarker(v, label){
     html: `<span class="sx-vmk${v.pos.source === 'last' ? ' stale' : ''}">${KM.ICON.truck(color, v.status)}<b>${esc(label || v.vehicleNo.split(' ').pop())}</b></span>`,
     onClick: () => { Z.sel = v.vehicleNo; render(true); }};
 }
+/* The waste map: places, citizens' reports, and streets where the pickup was missed. It is on every staff map. o.show: what to show of it, when not everything. */
+const missedText = m => [m.r7[6] ? m.r7[6] + ' today' : '', m.r7.reduce((a, b) => a + b, 0) + ' in 7 days', m.step ? en(SEED.stepKeys('missed')[m.step]) : ''].filter(Boolean).join(' · ');
+const wasteName = (kind, x) => kind === 'spot' ? x.name.en + ' · ' + KIND[x.k] : kind === 'rep' ? (x.reporter ? x.id : 'Citizen report') + ' · ' + en('cat_' + x.cat, x.cat) : (x.street || 'A street on this route') + ' · ' + missedText(x);
+function wasteLayer(o){
+  const s = Z.snap;
+  return KM.waste(Object.assign({spots: s.spots || [], reports: s.mapReports || [], missed: s.missedStreets || []}, o.show), Object.assign({label: wasteName, places: s.spots}, o));
+}
+/* what the signs on a staff map mean */
+function wasteKey(rep){
+  const sign = (dot, txt) => `<span><i class="dot ${dot}"></i>${txt}</span>`;
+  return `<div class="legend">${sign('miss', 'Pickup missed')}${(Z.snap.missedStreets || []).some(m => m.path && !m.open) ? sign('miss past', 'Missed earlier this week') : ''}${['g', 'r', 'y'].map(k => sign(k, KIND[k])).join('')}${sign('rep', rep || 'Citizen report')}</div>`;
+}
+const missedList = M => `<ul class="sx-list">${M.map(m => `<li><b>${esc(m.street || 'A street on this route')}</b> · ${esc(missedText(m))}${m.alertedAt ? ` · <span class="sx-muted">alerted ${esc(when(m.alertedAt))}</span>` : ''}${m.path ? '' : '<br><span class="sx-muted">Not on the map: no route lists this street. Add it in Fleet and routes.</span>'}</li>`).join('')}</ul>`;
 function fill(name){
   const m = MAPS[name]; if (!m || !Z.snap) return;
   const I = KM.ICON, mk = [], ln = [];
-  let fit = [], key = name;
+  let fit = [], key = name, W = null;
   const s = Z.snap;
   if (name === 'live' || name === 'drive'){
     const mine = name === 'drive' ? s.myRoute : null;
     (name === 'drive' ? (mine ? [mine] : []) : routes()).forEach(r => { if ((r.path || []).length > 1){ ln.push({path: r.path, xy: r.pathXY, color: r.color, width: 5, opacity: .75}); fit = fit.concat(r.path); } });
     vehicles().forEach(v => { if (v.pos && (name === 'live' || (s.myVehicle && v.vehicleNo === s.myVehicle.vehicleNo))) mk.push(vMarker(v)); });
-    if (name === 'live' && Z.layers.spots) (s.spots || []).forEach(p => mk.push({id: 's' + p.id, lat: p.lat, lng: p.lng, xy: p.x != null ? [p.x, p.y] : null, html: I.spot(p.k), z: 3, title: (p.name && p.name.en) + ' · ' + KIND[p.k]}));
-    if (name === 'live' && Z.layers.complaints) (s.complaints || []).filter(c => c.step < 3 && c.lat != null).forEach(c => mk.push({id: 'c' + c.id, lat: c.lat, lng: c.lng, xy: c.x != null ? [c.x, c.y] : null, html: I.report(), z: 2, title: c.id + ' · ' + en('cat_' + c.cat, c.cat)}));
+    if (name === 'live'){
+      const L = Z.layers, M = L.missed ? s.missedStreets || [] : [], alerts = new Set(M.filter(x => x.path).map(x => x.complaintId));   // the alert for a street that is marked itself needs no pin
+      W = wasteLayer({show: {spots: L.spots ? s.spots || [] : [], missed: M, reports: L.complaints ? (s.complaints || []).filter(c => c.step < 3 && c.lat != null && !alerts.has(c.id)) : []}});
+    } else W = wasteLayer({small: true, names: true});
     const pk = (s.pickups || []).filter(p => ['finding', 'scheduled', 'onway', 'arrived'].includes(p.status) && p.home);
-    if (name === 'drive' || Z.layers.pickups) pk.forEach((p, i) => mk.push({id: 'p' + p.id, lat: p.home[0], lng: p.home[1], html: I.num(i + 1, '#B45309'), z: 4, title: p.id + ' · ' + (p.addr || '')}));
+    if (name === 'drive' || Z.layers.pickups) pk.forEach((p, i) => mk.push({id: 'p' + p.id, lat: p.home[0], lng: p.home[1], html: I.num(i + 1, '#B45309'), z: 4, solid: true, title: p.id + ' · ' + (p.addr || '')}));
     if (name === 'drive' && G.last) mk.push({id: 'me', lat: G.last.lat, lng: G.last.lng, html: I.me(), z: 9, title: 'You'});
     key = name + ':' + routes().map(r => r.id + (r.path || []).length).join(',');
   } else if (name === 'verify' && Z.ver){
@@ -249,7 +264,8 @@ function fill(name){
     if (V.lat != null) mk.push({id: 'pin', lat: V.lat, lng: V.lng, html: I.pin('#2563EB'), z: 6, title: 'Home pin'});
     fit = V.lat != null ? [[V.lat, V.lng]] : []; key = 'verify:' + V.uid;
   } else if (name === 'places'){
-    (s.spots || []).forEach(p => { if (Z.place && Z.place.id === p.id) return; mk.push({id: 's' + p.id, lat: p.lat, lng: p.lng, xy: p.x != null ? [p.x, p.y] : null, html: I.spot(p.k), z: 3, title: p.name.en, onClick: Z.who.role === 'officer' ? () => editPlace(p.id) : null}); fit.push([p.lat, p.lng]); });
+    const P = (s.spots || []).filter(p => !(Z.place && Z.place.id === p.id)); fit = P.map(p => [p.lat, p.lng]);
+    W = wasteLayer({show: {spots: P}, small: ['rep', 'missed'], open: (kind, x) => kind === 'spot' && Z.who.role === 'officer' ? () => editPlace(x.id) : null});
     if (Z.place && Z.place.lat != null) mk.push({id: 'edit', lat: Z.place.lat, lng: Z.place.lng, html: I.pin(Z.place.k === 'g' ? '#14A05A' : Z.place.k === 'r' ? '#D9412F' : '#E9A400'), z: 6});
   } else if (name === 'route' && Z.rt){
     routes().filter(r => r.id !== Z.rt.id && (r.path || []).length > 1).forEach(r => ln.push({path: r.path, xy: r.pathXY, color: r.color, width: 3, opacity: .35}));
@@ -257,7 +273,8 @@ function fill(name){
     else if (Z.rt.path.length === 1) mk.push({id: 'p0', lat: Z.rt.path[0][0], lng: Z.rt.path[0][1], html: I.num(1, Z.rt.color), z: 5});
     fit = Z.rt.path.slice(); key = 'route:' + Z.rt.id;
   }
-  m.setLines(ln); m.setMarkers(mk);
+  if (!W) W = wasteLayer({small: true, dim: true});   // the officer places a pin or draws here: taps go through
+  m.setLines(name === 'route' ? W.lines.concat(ln) : ln.concat(W.lines)); m.setMarkers(W.markers.concat(mk));
   if (FIT[name] !== key){
     FIT[name] = key;
     if (name === 'verify'){ if (fit[0]) m.setView(fit[0], 17); else m.setView((s.ward && s.ward.center) || SEED.WARD.center, 15); }
@@ -323,13 +340,13 @@ ${officer && !broken && !Z.inp['rep-open:' + r.id] && r.vehicleNo ? `<button typ
   const vehRow = v => `<div class="sx-vrow${v.status === 'broken' ? ' bad' : ''}${sel && sel.vehicleNo === v.vehicleNo ? ' sel' : ''}"><button type="button" class="sx-vbtn" data-sx="sel" data-v="${esc(v.vehicleNo)}" title="Show on the map"><span class="sx-sw round" style="background:${esc(colorOf(v))}"></span></button>
 <div class="grow"><b>${esc(v.vehicleNo)}</b> ${chip(VST[v.status] || v.status, v.status === 'broken' ? 'warn' : v.status === 'ok' ? 's3' : '')}<small>${esc(v.kind === 'truck' ? 'Mini truck' : 'Auto tipper')}${v.driverName ? ' · ' + esc(v.driverName) : ''}${routeOf(v) ? ' · ' + esc(routeOf(v).name) : v.pickups ? ' · home pickups' : ''}</small><small id="vs-${esc(v.vehicleNo.replace(/\W/g, ''))}">${esc(posText(v.pos))}</small>
 ${officer ? `<div class="sx-actions tight">${v.status === 'broken' ? btn(ic('check') + 'Back in service', 'vstatus', `data-id="${esc(v.vehicleNo)}" data-v="ok"`, 'soft sm', 'vs:' + v.vehicleNo) : confirmBtn('Mark broken down', 'vbroken', v.vehicleNo, 'ghost')}${v.pos ? `<a class="sx-btn ghost sm" href="${gmap([v.pos.lat, v.pos.lng])}" target="_blank" rel="noopener">${ic('nav')}Google Maps</a>` : ''}</div>` : ''}</div></div>`;
-  return `<div class="sx-live"><div class="sx-mapcol"><div class="sx-maptools">${[['spots', 'Places'], ['complaints', 'Open complaints'], ['pickups', 'Pickups']].map(([k, l]) => `<label class="sx-tog"><input type="checkbox" data-layer="${k}"${Z.layers[k] ? ' checked' : ''}> ${l}</label>`).join('')}</div><div class="sx-map tall" data-smap="live"></div>
+  return `<div class="sx-live"><div class="sx-mapcol"><div class="sx-maptools">${[['spots', 'Places'], ['missed', 'Missed pickups'], ['complaints', 'Open complaints'], ['pickups', 'Pickups']].map(([k, l]) => `<label class="sx-tog"><input type="checkbox" data-layer="${k}"${Z.layers[k] ? ' checked' : ''}> ${l}</label>`).join('')}</div><div class="sx-map tall" data-smap="live"></div>${wasteKey('Open complaint')}
 <p class="sx-muted">Trucks show live from the drivers' phones (staff version, My route). ${st.sim ? 'Simulated trucks are on: vehicles with no live GPS move along their routes.' : ''}</p></div>
 <aside class="sx-side">
 ${officer ? `<section class="sx-card"><div class="sx-row"><h3 class="grow">${ic('truck')} Simulated trucks</h3><button type="button" class="tog ${st.sim ? 'on' : ''}" role="switch" aria-checked="${st.sim}" aria-label="Simulated trucks" data-sx="sim"></button></div><p class="sx-muted">For presentations: trucks without live GPS drive their routes. Citizens see them marked "Simulated".</p></section>` : ''}
 <section class="sx-card"><h3>${ic('route')} Routes today</h3>${routes().map(routeRow).join('') || '<p class="sx-muted">No routes yet. Add one in Fleet and routes.</p>'}</section>
 <section class="sx-card"><h3>${ic('truck')} Vehicles</h3>${V.map(vehRow).join('') || '<p class="sx-muted">No vehicles yet.</p>'}</section>
-${(s.alerts || []).length ? `<section class="sx-card"><h3>${ic('alert')} Missed-pickup alerts today</h3><ul class="sx-list">${s.alerts.map(a => `<li><b>${esc(a.street)}</b> · ${esc(when(a.at))}</li>`).join('')}</ul></section>` : ''}
+<section class="sx-card"><h3>${ic('alert')} Missed pickups, last 7 days</h3>${(s.missedStreets || []).length ? missedList(s.missedStreets) : '<p class="sx-muted">None reported.</p>'}</section>
 </aside></div>`;
 }
 
@@ -377,7 +394,7 @@ ${chg ? `<p class="sx-muted">Their current home stays confirmed, with its truck,
 <p><b>Nearest route to the pin:</b> ${near ? esc(near.route.name) + ', ' + Math.round(near.d) + ' m away' : 'no route drawn yet'}</p>
 <p class="sx-muted">Exact home locations are for ward officials only. They never appear on the public map.</p></div>
 <div class="sx-form"><p class="sx-lbl">Home pin <span class="sx-muted" id="ver-pin">${esc(pinText(V))}</span></p><div class="sx-map" data-smap="verify"></div>
-<p class="sx-muted">Tap the map to move the pin.<span id="ver-ref">${esc(refNote(V))}</span>${V.lat != null ? ` <a id="ver-gmap" href="${gmap([V.lat, V.lng])}" target="_blank" rel="noopener">Check in Google Maps</a>` : ''}</p>
+${wasteKey()}<p class="sx-muted">Tap the map to move the pin.<span id="ver-ref">${esc(refNote(V))}</span>${V.lat != null ? ` <a id="ver-gmap" href="${gmap([V.lat, V.lng])}" target="_blank" rel="noopener">Check in Google Maps</a>` : ''}</p>
 <div class="sx-f2"><label class="sx-lbl">Collection route<select class="sx-in big" data-vr="routeId"><option value="">Choose…</option>${R.map(x => `<option value="${esc(x.id)}"${x.id === V.routeId ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
 <label class="sx-lbl">Street (optional)<input class="sx-in big" data-vr="street" value="${esc(V.street)}" list="sx-streets" placeholder="e.g. 2nd Cross"><datalist id="sx-streets">${streets.map(x => `<option value="${esc(x)}">`).join('')}</datalist></label></div>
 ${acts}</div></div></section>`;
@@ -496,7 +513,7 @@ ${p.k !== 'g' && (p.rep || []).length ? (a ? (a.loading ? `<p class="sx-note">${
 <div class="sx-actions">${p.k !== 'g' ? `${fileIn('clean:' + p.id, 'Photo of the clean spot')}${btn(ic('check') + 'Mark cleaned', 'sp-clean', `data-id="${esc(p.id)}"`, '', key)}${p.k !== 'y' ? btn(ic('eye') + 'Put under watch', 'sp-watch', `data-id="${esc(p.id)}"`, 'ghost sm', key) : ''}` : ''}${officer ? btn(ic('edit') + 'Edit', 'pl-edit', `data-id="${esc(p.id)}"`, 'ghost sm') : ''}</div></article>`;
   };
   return `<div class="sx-split"><div class="sx-mapcol">${officer ? `<div class="sx-row sx-filters">${btn(ic('plus') + 'Add a place', 'pl-new', '', 'sm')}<span class="sx-muted">Green = give waste here, red = cleaned and no dumping, yellow = watched. A red place turns yellow by itself after ${SEED.RED_TO_YELLOW_AT} new reports in 7 days.</span></div>` : `<p class="sx-muted sx-pad">Clean a red or yellow place, add a photo, then mark it cleaned. Citizens see the change at once.</p>`}
-${Z.place ? placeForm() : ''}<div class="sx-map" data-smap="places"></div></div>
+${Z.place ? placeForm() : ''}<div class="sx-map" data-smap="places"></div>${wasteKey()}</div>
 <div class="sx-col">${(s.spots || []).map(card).join('') || '<p class="sx-note">No places yet.</p>'}</div></div>`;
 }
 function bars(r7){ const mx = Math.max(1, ...r7); return `<span class="sx-bars" role="img" aria-label="${r7.reduce((a, b) => a + b, 0)} reports in 7 days">${r7.map(v => `<i style="height:${Math.max(8, v / mx * 100)}%"></i>`).join('')}</span>`; }
@@ -519,7 +536,7 @@ function fleet(s){
 <div class="sx-row">${COLORS.map(c => `<button type="button" class="sx-color${R.color === c ? ' on' : ''}" style="background:${c}" data-sx="rt-color" data-v="${c}" aria-label="Colour ${c}"></button>`).join('')}</div>
 <p class="sx-lbl">Path <span class="sx-muted" id="rt-n">${R.path.length} points</span></p>
 <div class="sx-actions tight">${R.drawing ? btn(ic('check') + 'Stop drawing', 'rt-draw', '', 'soft sm') : btn(ic('edit') + 'Draw on the map', 'rt-draw', '', 'ghost sm')}${btn('Undo last point', 'rt-undo', '', 'ghost sm')}${btn('Clear', 'rt-clear', '', 'ghost sm')}${R.id ? btn(ic('gps') + "Use today's GPS trail", 'rt-trail', '', 'ghost sm', 'rt') : ''}</div>
-${R.drawing ? '<p class="sx-hint">Tap the map at each turn, in the order the vehicle drives.</p>' : ''}<div class="sx-map" data-smap="route"></div>
+${R.drawing ? '<p class="sx-hint">Tap the map at each turn, in the order the vehicle drives.</p>' : ''}<div class="sx-map" data-smap="route"></div>${wasteKey()}
 <div class="sx-actions">${btn(ic('check') + 'Save route', 'rt-save', '', '', 'rt')}${R.id ? confirmBtn('Delete route', 'rt-del', R.id, 'ghost') : ''}</div></section>` : '';
   return `<div class="sx-grid2"><div>
 <section class="sx-card"><div class="sx-row"><h3 class="grow">${ic('route')} Routes</h3>${btn(ic('plus') + 'New route', 'rt-new', '', 'sm')}</div>
@@ -578,7 +595,7 @@ function drive(s){
   if (!v) return `<section class="sx-card sx-narrow"><h2>No vehicle linked</h2><p>Your account is not linked to a vehicle yet. Ask the ward officer to link it in the Staff tab.</p></section>`;
   const running = run && !run.endedAt, broken = v.status === 'broken';
   const gpsLine = G.on ? (G.err ? `<span class="sx-err">${esc(G.err)}</span>` : G.last ? `Sharing your location · accuracy ${Math.round(G.last.acc || 0)} m · ${G.ok ? 'sent ' + secs(G.ok) : 'sending…'}${G.sendErr ? ' · ' + esc(G.sendErr) : ''}` : `${spin()} Finding your location…`) : 'Location is not being shared.';
-  const pk = (s.pickups || []).filter(p => p.status !== 'cancelled');
+  const pk = (s.pickups || []).filter(p => p.status !== 'cancelled'), missedHere = (s.missedStreets || []).filter(m => r && m.routeId === r.id);
   return `<div class="sx-drive">
 <section class="sx-card sx-dcard${broken ? ' bad' : ''}"><div class="sx-row"><span class="sx-sw big" style="background:${esc(r ? r.color : '#5B6B62')}"></span><div class="grow"><h2>${esc(v.vehicleNo)}</h2><p class="sx-muted">${v.kind === 'truck' ? 'Mini truck' : 'Auto tipper'}${r ? ' · ' + esc(r.name) : ' · no route today'}${r && (r.streets || []).length ? ' · ' + esc(r.streets.join(', ')) : ''}</p></div>${chip(broken ? 'Broken down' : running ? 'Collection on' : 'Not started', broken ? 'warn' : running ? 's3' : '')}</div>
 ${broken ? `<p class="sx-err">Reported broken down${v.note ? ': ' + esc(v.note) : ''}. The ward office will send another vehicle; citizens on your route have been told.</p>` : ''}
@@ -587,7 +604,8 @@ ${broken ? `<p class="sx-err">Reported broken down${v.note ? ': ' + esc(v.note) 
 <p class="sx-gps" id="sx-gps">${gpsLine}</p>
 ${G.on ? `<p class="sx-hint">Keep this screen open while you drive. ${G.wake ? 'The screen will stay on.' : 'Turn off screen lock, or keep tapping the screen now and then.'}</p>` : ''}
 ${sim && !G.on ? '<p class="sx-muted">Simulated trucks are on, so the ward map shows a moving truck for you until you share your location.</p>' : ''}</section>
-<div class="sx-map" data-smap="drive"></div>
+<div class="sx-map" data-smap="drive"></div>${wasteKey()}
+${missedHere.length ? `<section class="sx-card"><h3>${ic('alert')} Missed on your route, last 7 days</h3>${missedList(missedHere)}</section>` : ''}
 ${pk.length ? `<h2 class="sx-h">My pickups</h2><div class="sx-grid">${pk.map(p => {
     const key = 'p:' + p.id, est = p.est || {};
     return `<article class="sx-card"><div class="sx-row"><span class="sx-id">${esc(p.id)}</span>${chip(PST[p.status] || p.status, p.status === 'done' ? 's3' : 's1')}</div>
