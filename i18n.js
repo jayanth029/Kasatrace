@@ -73,7 +73,7 @@ en: {
   nt_status_t:'Complaint {id}', nt_status_b:'{status}', nt_2days_t:'Dry waste pickup coming up', nt_2days_b:'{day}, 7:30–7:50 AM. Keep dry waste ready.',
   nt_start_t:'Garbage collection has started', nt_start_b:'The auto will reach {street} in about {n} min.',
   nt_5_t:'Garbage auto in 5 minutes', nt_5_b:'Your garbage auto will reach {street} in 5 minutes. Please keep your waste ready.',
-  nt_alert_t:'Contractor alerted', nt_alert_b:'3 homes on {street} reported a missed pickup. The street is now marked amber on the map.',
+  nt_alert_t:'Contractor alerted', nt_alert_b:'3 homes on {street} reported a missed pickup. The street is now marked orange on the map.',
   nt_bk_t:'Pickup booked', nt_bk_b:'Driver Manjunath R. arrives in about {n} min.', nt_bk_t2:'Pickup booked', nt_bk_b2:"{slot}. You get the driver's details 30 minutes before.",
   nt_bk_arr_t:'Your pickup vehicle has arrived', nt_bk_arr_b:'Share code {otp} with the driver.',
   nt_bk_done_t:'Waste picked up', nt_bk_done_b:'{kg} kg collected. Thank you for keeping RR Nagar clean!',
@@ -199,7 +199,7 @@ hi: {
   nt_status_t:'शिकायत {id}', nt_status_b:'{status}', nt_2days_t:'सूखे कचरे का पिकअप आने वाला है', nt_2days_b:'{day}, सुबह 7:30–7:50। सूखा कचरा तैयार रखें।',
   nt_start_t:'कचरा संग्रह शुरू हो गया', nt_start_b:'गाड़ी लगभग {n} मिनट में {street} पहुँचेगी।',
   nt_5_t:'5 मिनट में कचरा गाड़ी', nt_5_b:'आपकी कचरा गाड़ी 5 मिनट में {street} पहुँचेगी। कृपया कचरा तैयार रखें।',
-  nt_alert_t:'ठेकेदार को सूचना दी गई', nt_alert_b:'{street} के 3 घरों ने गाड़ी न आने की शिकायत की। नक्शे पर गली अब पीली दिख रही है।',
+  nt_alert_t:'ठेकेदार को सूचना दी गई', nt_alert_b:'{street} के 3 घरों ने गाड़ी न आने की शिकायत की। नक्शे पर गली अब नारंगी दिख रही है।',
   nt_bk_t:'पिकअप बुक हो गया', nt_bk_b:'ड्राइवर मंजूनाथ आर. लगभग {n} मिनट में पहुँचेंगे।', nt_bk_t2:'पिकअप बुक हो गया', nt_bk_b2:'{slot}। ड्राइवर की जानकारी 30 मिनट पहले मिलेगी।',
   nt_bk_arr_t:'आपका पिकअप वाहन पहुँच गया', nt_bk_arr_b:'ड्राइवर को कोड {otp} बताएँ।',
   nt_bk_done_t:'कचरा उठा लिया गया', nt_bk_done_b:'{kg} किलो उठाया गया। आरआर नगर को साफ़ रखने के लिए धन्यवाद!',
@@ -325,7 +325,7 @@ kn: {
   nt_status_t:'ದೂರು {id}', nt_status_b:'{status}', nt_2days_t:'ಒಣ ಕಸದ ಪಿಕಪ್ ಬರಲಿದೆ', nt_2days_b:'{day}, ಬೆಳಿಗ್ಗೆ 7:30–7:50. ಒಣ ಕಸ ಸಿದ್ಧವಾಗಿಡಿ.',
   nt_start_t:'ಕಸ ಸಂಗ್ರಹ ಆರಂಭವಾಗಿದೆ', nt_start_b:'ವಾಹನ ಸುಮಾರು {n} ನಿಮಿಷದಲ್ಲಿ {street} ತಲುಪುತ್ತದೆ.',
   nt_5_t:'5 ನಿಮಿಷದಲ್ಲಿ ಕಸದ ವಾಹನ', nt_5_b:'ನಿಮ್ಮ ಕಸದ ವಾಹನ 5 ನಿಮಿಷದಲ್ಲಿ {street} ತಲುಪುತ್ತದೆ. ದಯವಿಟ್ಟು ಕಸ ಸಿದ್ಧವಾಗಿಡಿ.',
-  nt_alert_t:'ಗುತ್ತಿಗೆದಾರರಿಗೆ ಎಚ್ಚರಿಕೆ', nt_alert_b:'{street} ನ 3 ಮನೆಗಳು ವಾಹನ ಬಾರದ ದೂರು ನೀಡಿವೆ. ನಕ್ಷೆಯಲ್ಲಿ ಬೀದಿ ಈಗ ಹಳದಿ ಬಣ್ಣದಲ್ಲಿದೆ.',
+  nt_alert_t:'ಗುತ್ತಿಗೆದಾರರಿಗೆ ಎಚ್ಚರಿಕೆ', nt_alert_b:'{street} ನ 3 ಮನೆಗಳು ವಾಹನ ಬಾರದ ದೂರು ನೀಡಿವೆ. ನಕ್ಷೆಯಲ್ಲಿ ಬೀದಿ ಈಗ ಕಿತ್ತಳೆ ಬಣ್ಣದಲ್ಲಿದೆ.',
   nt_bk_t:'ಪಿಕಪ್ ಬುಕ್ ಆಗಿದೆ', nt_bk_b:'ಚಾಲಕ ಮಂಜುನಾಥ್ ಆರ್. ಸುಮಾರು {n} ನಿಮಿಷದಲ್ಲಿ ತಲುಪುತ್ತಾರೆ.', nt_bk_t2:'ಪಿಕಪ್ ಬುಕ್ ಆಗಿದೆ', nt_bk_b2:'{slot}. ಚಾಲಕರ ವಿವರಗಳು 30 ನಿಮಿಷ ಮೊದಲು ಸಿಗುತ್ತವೆ.',
   nt_bk_arr_t:'ನಿಮ್ಮ ಪಿಕಪ್ ವಾಹನ ತಲುಪಿದೆ', nt_bk_arr_b:'ಚಾಲಕರಿಗೆ ಕೋಡ್ {otp} ತಿಳಿಸಿ.',
   nt_bk_done_t:'ಕಸವನ್ನು ತೆಗೆದುಕೊಂಡು ಹೋಗಲಾಗಿದೆ', nt_bk_done_b:'{kg} ಕೆಜಿ ಸಂಗ್ರಹಿಸಲಾಗಿದೆ. ಆರ್‌ಆರ್ ನಗರವನ್ನು ಸ್ವಚ್ಛವಾಗಿಡಲು ಧನ್ಯವಾದ!',
@@ -387,7 +387,7 @@ Object.assign(S.en, {
   demo_code:'Login code: 1234', wrong_otp:'That code is not right.', login_note:'Your number is used only for KasaTrace updates.', greet_plain:'Hello',
   street_opt:'Your street (if you know it)', 
   officer_line:'Being handled by the ward office', contractor_line:'The collection team has been told', handled_by:'Handled by {name}',
-  cb_note:'Our team calls you on your registered mobile number.', map_note:'Places and citizen reports from the last 7 days.', stops_title:'Streets on this route',
+  cb_note:'Our team calls you on your registered mobile number.', map_note:"Places, missed pickups and citizen reports from the last 7 days. Missed streets are marked along the truck's route, so their place is approximate.", stops_title:'Streets on this route',
   pay_note:'Pay {amt} by UPI or cash after the driver weighs it.', sample_rates:'Set by the ward office',
   n_sim_note:'SMS and phone-call alerts appear inside KasaTrace until an SMS service is connected.', about:'KasaTrace · Team Invictus · HackBites 4.0',
   today_dry:'Today · dry and wet waste',
@@ -419,7 +419,7 @@ Object.assign(S.hi, {
   demo_code:'लॉगिन कोड: 1234', wrong_otp:'यह कोड सही नहीं है।', login_note:'आपका नंबर केवल KasaTrace की सूचनाओं के लिए इस्तेमाल होता है।', greet_plain:'नमस्ते',
   street_opt:'आपकी गली (अगर पता हो)', 
   officer_line:'वार्ड कार्यालय इस पर काम कर रहा है', contractor_line:'संग्रह टीम को सूचित कर दिया गया है', handled_by:'{name} देख रहे हैं',
-  cb_note:'हमारी टीम आपके पंजीकृत मोबाइल नंबर पर कॉल करेगी।', map_note:'पिछले 7 दिनों की जगहें और नागरिकों की शिकायतें।', stops_title:'इस रूट की गलियाँ',
+  cb_note:'हमारी टीम आपके पंजीकृत मोबाइल नंबर पर कॉल करेगी।', map_note:'पिछले 7 दिनों की जगहें, छूटे पिकअप और नागरिकों की शिकायतें। छूटी गलियाँ गाड़ी के रूट पर दिखाई जाती हैं, इसलिए उनकी जगह अनुमानित है।', stops_title:'इस रूट की गलियाँ',
   pay_note:'ड्राइवर के तौलने के बाद {amt} UPI या नकद से दें।', sample_rates:'वार्ड कार्यालय द्वारा तय',
   n_sim_note:'SMS सेवा जुड़ने तक SMS और कॉल वाली सूचनाएँ KasaTrace के अंदर ही दिखेंगी।', about:'KasaTrace · Team Invictus · HackBites 4.0',
   today_dry:'आज · सूखा और गीला कचरा',
@@ -451,7 +451,7 @@ Object.assign(S.kn, {
   demo_code:'ಲಾಗಿನ್ ಕೋಡ್: 1234', wrong_otp:'ಈ ಕೋಡ್ ಸರಿಯಿಲ್ಲ.', login_note:'ನಿಮ್ಮ ಸಂಖ್ಯೆಯನ್ನು KasaTrace ಮಾಹಿತಿಗಾಗಿ ಮಾತ್ರ ಬಳಸಲಾಗುತ್ತದೆ.', greet_plain:'ನಮಸ್ಕಾರ',
   street_opt:'ನಿಮ್ಮ ರಸ್ತೆ (ಗೊತ್ತಿದ್ದರೆ)', 
   officer_line:'ವಾರ್ಡ್ ಕಚೇರಿ ಇದನ್ನು ನೋಡಿಕೊಳ್ಳುತ್ತಿದೆ', contractor_line:'ಸಂಗ್ರಹ ತಂಡಕ್ಕೆ ತಿಳಿಸಲಾಗಿದೆ', handled_by:'{name} ನೋಡಿಕೊಳ್ಳುತ್ತಿದ್ದಾರೆ',
-  cb_note:'ನಮ್ಮ ತಂಡ ನಿಮ್ಮ ನೋಂದಾಯಿತ ಮೊಬೈಲ್ ಸಂಖ್ಯೆಗೆ ಕರೆ ಮಾಡುತ್ತದೆ.', map_note:'ಕಳೆದ 7 ದಿನಗಳ ಸ್ಥಳಗಳು ಮತ್ತು ನಾಗರಿಕರ ದೂರುಗಳು.', stops_title:'ಈ ಮಾರ್ಗದ ರಸ್ತೆಗಳು',
+  cb_note:'ನಮ್ಮ ತಂಡ ನಿಮ್ಮ ನೋಂದಾಯಿತ ಮೊಬೈಲ್ ಸಂಖ್ಯೆಗೆ ಕರೆ ಮಾಡುತ್ತದೆ.', map_note:'ಕಳೆದ 7 ದಿನಗಳ ಸ್ಥಳಗಳು, ತಪ್ಪಿದ ಪಿಕಪ್‌ಗಳು ಮತ್ತು ನಾಗರಿಕರ ದೂರುಗಳು. ತಪ್ಪಿದ ಬೀದಿಗಳನ್ನು ವಾಹನದ ಮಾರ್ಗದ ಮೇಲೆ ಗುರುತಿಸಲಾಗಿದೆ, ಆದ್ದರಿಂದ ಅವುಗಳ ಸ್ಥಳ ಅಂದಾಜು.', stops_title:'ಈ ಮಾರ್ಗದ ರಸ್ತೆಗಳು',
   pay_note:'ಚಾಲಕ ತೂಕ ಮಾಡಿದ ನಂತರ {amt} ಅನ್ನು UPI ಅಥವಾ ನಗದು ಮೂಲಕ ಪಾವತಿಸಿ.', sample_rates:'ವಾರ್ಡ್ ಕಚೇರಿ ನಿಗದಿಪಡಿಸಿದೆ',
   n_sim_note:'SMS ಸೇವೆ ಸಂಪರ್ಕವಾಗುವವರೆಗೆ SMS ಮತ್ತು ಕರೆ ಎಚ್ಚರಿಕೆಗಳು KasaTrace ಒಳಗೆ ಕಾಣಿಸುತ್ತವೆ.', about:'KasaTrace · Team Invictus · HackBites 4.0',
   today_dry:'ಇಂದು · ಒಣ ಮತ್ತು ಹಸಿ ಕಸ',
@@ -654,5 +654,30 @@ Object.assign(S.kn, {
   nt_ver_chg_no_b:'{reason}. ನಿಮ್ಮ ಈಗಿನ ಮನೆಗೆ ಟ್ರ್ಯಾಕಿಂಗ್ ಮುಂದುವರಿಯುತ್ತದೆ.',
   profile_lead:'ನಿಮ್ಮ ರಸ್ತೆಯನ್ನು ಸೇರಿಸಿ, ಆಗ ನಿಮ್ಮ ರಸ್ತೆಯ ದೂರುಗಳು ಒಟ್ಟಿಗೆ ಎಣಿಕೆಯಾಗುತ್ತವೆ.',
   bk_loc_home:'ನಿಮ್ಮ ದೃಢಪಟ್ಟ ಮನೆಯ ಸ್ಥಳವನ್ನು ಬಳಸಲಾಗುತ್ತದೆ.'
+});
+})(window.KT_STR);
+
+/* Streets where the pickup was missed, on every map */
+(function(S){
+Object.assign(S.en, {
+  miss_today:'Reports today: {n}', miss_past:'Missed earlier this week', miss_street:'A street on the truck route',
+  miss_none:'No missed pickups reported in the last 7 days.', rep_none:'No citizen reports in the last 7 days.',
+  miss_private:'The map shows how many reports came in, never who sent them.',
+  miss_nomap:"Your street is not on a truck route yet, so the map can't show it. The ward office still sees your report.",
+  nt_alert_b2:'3 homes on {street} reported a missed pickup.'
+});
+Object.assign(S.hi, {
+  miss_today:'आज की शिकायतें: {n}', miss_past:'इसी हफ़्ते पहले छूटा', miss_street:'गाड़ी के रूट की एक गली',
+  miss_none:'पिछले 7 दिनों में पिकअप छूटने की कोई शिकायत नहीं।', rep_none:'पिछले 7 दिनों में नागरिकों की कोई शिकायत नहीं।',
+  miss_private:'नक्शा सिर्फ़ शिकायतों की संख्या दिखाता है, शिकायत करने वाले को कभी नहीं।',
+  miss_nomap:'आपकी गली अभी किसी गाड़ी के रूट में नहीं है, इसलिए नक्शा उसे नहीं दिखा सकता। वार्ड कार्यालय को आपकी शिकायत फिर भी दिखती है।',
+  nt_alert_b2:'{street} के 3 घरों ने गाड़ी न आने की शिकायत की।'
+});
+Object.assign(S.kn, {
+  miss_today:'ಇಂದಿನ ದೂರುಗಳು: {n}', miss_past:'ಈ ವಾರ ಮೊದಲು ತಪ್ಪಿತ್ತು', miss_street:'ವಾಹನದ ಮಾರ್ಗದ ಒಂದು ಬೀದಿ',
+  miss_none:'ಕಳೆದ 7 ದಿನಗಳಲ್ಲಿ ಪಿಕಪ್ ತಪ್ಪಿದ ದೂರುಗಳಿಲ್ಲ.', rep_none:'ಕಳೆದ 7 ದಿನಗಳಲ್ಲಿ ನಾಗರಿಕರ ದೂರುಗಳಿಲ್ಲ.',
+  miss_private:'ನಕ್ಷೆ ದೂರುಗಳ ಸಂಖ್ಯೆಯನ್ನು ಮಾತ್ರ ತೋರಿಸುತ್ತದೆ, ದೂರು ನೀಡಿದವರನ್ನು ಎಂದಿಗೂ ಅಲ್ಲ.',
+  miss_nomap:'ನಿಮ್ಮ ಬೀದಿ ಇನ್ನೂ ಯಾವುದೇ ವಾಹನದ ಮಾರ್ಗದಲ್ಲಿಲ್ಲ, ಆದ್ದರಿಂದ ನಕ್ಷೆಯಲ್ಲಿ ಕಾಣುವುದಿಲ್ಲ. ವಾರ್ಡ್ ಕಚೇರಿಗೆ ನಿಮ್ಮ ದೂರು ಕಾಣುತ್ತದೆ.',
+  nt_alert_b2:'{street} ನ 3 ಮನೆಗಳು ವಾಹನ ಬಾರದ ದೂರು ನೀಡಿವೆ.'
 });
 })(window.KT_STR);

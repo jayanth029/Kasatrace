@@ -25,7 +25,7 @@ function fresh(){
     v:3, lang:null, mode:'light', size:0, readAloud:true, logged:false,
     user:{name:'', phone:'', address:'', street:'', verified:false, routeId:null, home:null, verify:{status:'none'}},
     complaints:[], notifs:[], sales:[], missed:{count:0, mine:false, alertedAt:0},
-    prefs:Object.assign({}, SEED.DEFAULT_PREFS), spots:[], mapReports:[], route:null, pickup:null,
+    prefs:Object.assign({}, SEED.DEFAULT_PREFS), spots:[], mapReports:[], missedStreets:[], route:null, pickup:null,
     sched:{dryDays:SEED.WARD.dryDays, slot:SEED.WARD.slot}, rates:SEED.RATES, ward:{center:SEED.WARD.center, zoom:SEED.WARD.zoom}, bkSeen:''
   };
 }
@@ -198,25 +198,42 @@ const TAPS = {
   },
   rgps: ll => { const R = U.rf; R.lat = ll.lat; R.lng = ll.lng; R.acc = null; R.locMsg = 'pinned'; R.errs.place = false; fillMap('rgps'); const m = $('#rf-locmsg'); if (m) m.innerHTML = locMsg(R); }
 };
+/* The waste map: places, citizens' reports, and streets where the pickup was missed. It is on every map; the Map tab can also show one kind of it. */
+function wasteLayer(only, o){
+  const all = only === 'all';
+  return KM.waste({spots:spots().filter(s => all || s.k === only), reports:reportsFor(only), missed:all || only === 'missed' ? st.missedStreets || [] : []},
+    Object.assign({label:wasteName, places:spots()}, o));
+}
+const reportsFor = only => (st.mapReports || []).filter(r => only === 'all' || only === 'rep' || (only === 'missed' && r.cat === 'missed'));
+const missedName = m => m.street || (m.id === st.missed.street && st.user.street) || tt('miss_street');
+const missedLine = m => [m.r7[6] ? tt('miss_today', {n:m.r7[6]}) : tt('miss_past'), m.step ? tt(SEED.stepKeys('missed')[m.step]) : ''].filter(Boolean).join(' · ');
+const wasteName = (kind, x) => kind === 'spot' ? L(x.name) : kind === 'rep' ? tt('rep_title') + ': ' + tt('cat_' + x.cat) : missedName(x) + ' · ' + tt('m_missed') + ' · ' + missedLine(x);
+const openWaste = (kind, x) => () => act({spot:'spot', rep:'rep', missed:'miss'}[kind], null, x.id);
+/* what the signs of the waste map mean */
+function wasteKey(){
+  const M = st.missedStreets || [], sign = (dot, key) => `<span><i class="dot ${dot}"></i>${t(key)}</span>`;
+  return `<div class="legend">${sign('miss', 'm_missed')}${M.some(m => !m.open) ? sign('miss past', 'miss_past') : ''}${sign('g', 'legend_green')}${sign('r', 'legend_red')}${sign('y', 'legend_yellow')}${(st.mapReports || []).length ? sign('rep', 'legend_reports') : ''}${st.user.home ? sign('you', 'legend_you') : ''}</div>`;
+}
 function fillMap(name){
   const m = MAPS[name]; if (!m || !KM) return;
   const I = KM.ICON, mk = [], ln = [];
-  let fit = [], fixed = false;
+  let fit = [], fixed = false, key = null;
   const home = st.user.home;
+  const W = name === 'map' ? wasteLayer(U.mapFilter, {open:openWaste}) : wasteLayer('all', TAPS[name] ? {small:true, dim:true} : {small:true, names:name === 'kasa', open:openWaste});
   if (name === 'kasa'){
     const R = (trk && trk.route) || st.route;
     if (R && Array.isArray(R.path) && R.path.length > 1){ ln.push({path:R.path, xy:R.pathXY, color:R.color || '#0B7A47', width:5}); fit = fit.concat(R.path); }
-    if (home){ mk.push({id:'home', lat:home[0], lng:home[1], html:I.home(), title:tt('legend_you'), z:3}); fit.push(home); }
+    if (home){ mk.push({id:'home', lat:home[0], lng:home[1], html:I.home(), title:tt('legend_you'), z:3, solid:true}); fit.push(home); }
     const v = trk && trk.vehicle;
     if (v && v.pos) mk.push({id:'veh', lat:v.pos.lat, lng:v.pos.lng, xy:alongXY(R, v.pos.lat, v.pos.lng), html:I.truck(R && R.color, v.status), anim:true, z:6, title:v.vehicleNo});
   } else if (name === 'map'){
-    const F = U.mapFilter;
-    spots().filter(s => F === 'all' || s.k === F).forEach(s => { mk.push({id:'s' + s.id, lat:s.lat, lng:s.lng, xy:s.x != null ? [s.x, s.y] : null, html:I.spot(s.k), title:L(s.name), z:4, onClick:() => act('spot', null, s.id)}); fit.push([s.lat, s.lng]); });
-    if (F === 'all') (st.mapReports || []).forEach(r => { const p = repLL(r), sp = r.spotId && spots().find(x => x.id === r.spotId); if (p) mk.push({id:'r' + r.id, lat:p[0], lng:p[1], xy:sp && sp.x != null ? [sp.x + 14, sp.y - 12] : (r.x != null ? [r.x, r.y] : null), html:I.report(), title:tt('rep_title') + ': ' + tt('cat_' + r.cat), z:2, onClick:() => act('rep', null, r.id)}); });
-    if (home){ mk.push({id:'home', lat:home[0], lng:home[1], html:I.home(), title:tt('legend_you'), z:5}); fit.push(home); }
+    const F = U.mapFilter; fit = W.points;
+    if (home){ mk.push({id:'home', lat:home[0], lng:home[1], html:I.home(), title:tt('legend_you'), z:5, solid:true}); if (fit.length) fit.push(home); }
+    // a new report must not move the map while someone looks at it; only a newly missed street does, when just those are shown
+    key = [F, F === 'missed' ? (st.missedStreets || []).map(x => x.id).sort() : 0, spots().length, !!home, !!fit.length].join('|');
   } else if (name === 'book'){
     const p = trk && trk.pickup, at = (p && p.home) || (st.pickup && st.pickup.home) || home;
-    if (at){ mk.push({id:'home', lat:at[0], lng:at[1], html:I.home(), title:tt('legend_you'), z:3}); fit = [at, SEED.DEPOT]; }
+    if (at){ mk.push({id:'home', lat:at[0], lng:at[1], html:I.home(), title:tt('legend_you'), z:3, solid:true}); fit = [at, SEED.DEPOT]; }
     if (p && p.pos) mk.push({id:'veh', lat:p.pos.lat, lng:p.pos.lng, html:I.truck('#0B7A47'), anim:true, z:6, title:p.vehicleNo || ''});
   } else if (name === 'verify'){
     const F = U.vf, pin = F.lat != null ? [F.lat, F.lng] : null;
@@ -227,11 +244,11 @@ function fillMap(name){
     if (pin) mk.push({id:'pin', lat:pin[0], lng:pin[1], html:I.pin('#D9412F'), z:5});
     fixed = true; fit = pin ? [pin] : [];
   } else if (name === 'myhome'){
-    if (home){ mk.push({id:'home', lat:home[0], lng:home[1], html:I.home(), z:3}); fit = [home]; }
+    if (home){ mk.push({id:'home', lat:home[0], lng:home[1], html:I.home(), z:3, solid:true}); fit = [home]; }
     const R = st.route; if (R && R.path && R.path.length > 1){ ln.push({path:R.path, xy:R.pathXY, color:R.color || '#0B7A47', width:4, opacity:.6}); fit = fit.concat(R.path); }
   }
-  m.setLines(ln); m.setMarkers(mk);
-  const key = fixed ? 'fixed' : JSON.stringify(fit.length ? [fit[0], fit[fit.length - 1], fit.length] : []);
+  m.setLines(ln.concat(W.lines)); m.setMarkers(W.markers.concat(mk));
+  if (key == null) key = fixed ? 'fixed' : JSON.stringify(fit.length ? [fit[0], fit[fit.length - 1], fit.length] : []);
   if (FITKEY[name] !== key){
     FITKEY[name] = key;
     if (fixed){ if (!MAPVIEW[name]) m.setView(fit[0] || (st.ward && st.ward.center) || SEED.WARD.center, fit[0] ? 17 : 16); }
@@ -364,6 +381,9 @@ function cleanBoot(b){
   const cat = c => SEED.CATS.includes(c) ? c : 'other';
   b.complaints = (b.complaints || []).filter(c => okId(c.id)).map(c => Object.assign(c, {cat:cat(c.cat), step:step3(c.step), detailsKey:c.detailsKey === 'missed_auto_detail' ? c.detailsKey : undefined}));
   b.mapReports = (b.mapReports || []).filter(m => okId(m.id)).map(m => Object.assign(m, {cat:cat(m.cat), step:step3(m.step), lat:num(m.lat), lng:num(m.lng), x:num(m.x), y:num(m.y), spotId:okId(m.spotId) ? m.spotId : null})).filter(m => repLL(m));
+  const line = a => Array.isArray(a) && a.length > 1 && a.length < 200 && a.every(p => Array.isArray(p) && num(p[0]) != null && num(p[1]) != null) ? a.map(p => [+p[0], +p[1]]) : null;
+  b.missedStreets = (Array.isArray(b.missedStreets) ? b.missedStreets : []).filter(m => m && okId(m.id) && line(m.path)).map(m => ({id:String(m.id), street:String(m.street || '').slice(0, 60), step:step3(m.step), open:!!m.open, alertedAt:num(m.alertedAt) || 0,
+    r7:[0, 1, 2, 3, 4, 5, 6].map(i => Math.max(0, Math.round(num((m.r7 || [])[i]) || 0))), path:line(m.path), xy:line(m.xy)}));
   b.spots = (b.spots || []).filter(s => okId(s.id) && s.name && typeof s.name === 'object' && num(s.lat) != null && num(s.lng) != null).map(s => Object.assign(s, {k:['g', 'r', 'y'].includes(s.k) ? s.k : 'y', lat:+s.lat, lng:+s.lng,
     r7:(Array.isArray(s.r7) ? s.r7 : []).slice(0, 7).map(n => Math.max(0, +n || 0)), rep:(Array.isArray(s.rep) ? s.rep : []).map(String)}));
   if (b.pickup){ const p = b.pickup; if (!SEED.WASTE_TYPES.includes(p.type)) p.type = 'dry'; if (!['auto', 'truck'].includes(p.veh)) p.veh = 'auto'; if (!SEED.WHEN.includes(p.when)) p.when = 'now'; }
@@ -379,7 +399,7 @@ function applyBoot(b){
   else st.user = Object.assign({}, st.user, {verified:b.user.verified, routeId:b.user.routeId, home:b.user.home, verify:b.user.verify});
   st.prefs = Object.assign({}, SEED.DEFAULT_PREFS, b.user.prefs || {});
   Object.assign(st, {complaints:b.complaints || [], notifs:b.notifs || [], sales:b.sales || [], missed:b.missed || {count:0, mine:false, alertedAt:0},
-    spots:b.spots || [], mapReports:b.mapReports || [], route:b.route || null, streets:Array.isArray(b.streets) ? b.streets : (st.streets || []), pickup:b.pickup || null, sched:b.sched || st.sched,
+    spots:b.spots || [], mapReports:b.mapReports || [], missedStreets:b.missedStreets, route:b.route || null, streets:Array.isArray(b.streets) ? b.streets : (st.streets || []), pickup:b.pickup || null, sched:b.sched || st.sched,
     rates:Array.isArray(b.rates) && b.rates.length ? b.rates : st.rates, ward:b.ward || st.ward});
   if (wasRoute !== st.user.routeId || wasVerified !== st.user.verified){ dropMapViews(); pollTrack(true); }
   takeNotifs(st.notifs); booted = true; save();
@@ -666,6 +686,7 @@ function appData(){
     daily_pickup:{usual_time:slotText(), vehicle:I.veh ? I.veh.vehicleNo : 'not known', driver:I.veh ? I.veh.driverName : '', route:st.route ? st.route.name : '',
       dry_waste_days:(st.sched.dryDays || []).map(d => ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][d]).join(' and '), reminders:'sent 2 days before each dry-waste day', this_week:week, live_status:live},
     notification_settings:st.prefs,
+    missed_pickups_on_the_map:(st.missedStreets || []).map(m => ({street:missedName(m), reports_today:m.r7[6], reports_in_7_days:sum(m.r7), status:S.en[m.step ? SEED.stepKeys('missed')[m.step] : 'st_submitted']})),
     missed_pickup:{reports_from_street_today:st.missed.count, collection_team_alerted:!!st.missed.alertedAt, rule:'3 reports from one street alert the collection team at once; if not fixed in 24 hours it goes to the ward officer'},
     complaints:st.complaints.slice(0, 6).map(c => ({id:c.id, problem:S.en['cat_' + c.cat], place:placeName(c, true), status:S.en[stepKeys(c)[stepOf(c)]]})),
     verification:'To see the area truck live, the citizen sends a photo of an ID or address proof (voter ID, driving licence, masked Aadhaar, ration card or a utility bill). The ward office checks it, pins the home on the map and assigns the street and route.',
@@ -799,11 +820,13 @@ function verifyBanner(){
   if (v.status === 'rejected') return `<section class="card vban no"><div class="row">${ic('alert')}<div class="grow"><b>${t('ver_no_t')}</b><p class="sub">${t('ver_no_b', {reason:v.reason || '-'})}</p></div></div><button class="btn amber" data-act="open" data-v="verify">${ic('shield')}${t('ver_again')}</button></section>`;
   return `<section class="card vban"><div class="row">${ic('shield')}<div class="grow"><b>${t('ver_banner_t')}</b><p class="sub">${t('ver_banner_b')}</p></div></div><button class="btn" data-act="open" data-v="verify">${ic('shield')}${t('ver_btn')}</button></section>`;
 }
-function missedCard(home){
-  const m = st.missed;
-  if (m.alertedAt) return `<section class="card amberc"><div class="row">${ic('alert')}<div class="grow"><b>${t('st_alerted')}</b><p class="sub">${t('missed_alerted', {time:fTime(m.alertedAt)})}</p></div></div>${home ? `<button class="linkbtn" data-act="tab" data-v="map">${t('see_on_map')}</button>` : ''}</section>`;
+/* link: a way to the map, for the screens that are not the map */
+function missedCard(link){
+  const m = st.missed, on = (st.missedStreets || []).some(x => x.id === m.street);
+  const see = m.street == null || !(m.mine || m.alertedAt) ? '' : !on ? `<p class="note">${t('miss_nomap')}</p>` : link ? `<button class="linkbtn" data-act="see-missed">${t('see_on_map')}</button>` : '';
+  if (m.alertedAt) return `<section class="card amberc"><div class="row">${ic('alert')}<div class="grow"><b>${t('st_alerted')}</b><p class="sub">${t('missed_alerted', {time:fTime(m.alertedAt)})}</p></div></div>${see}</section>`;
   if (!m.mine) return `<section class="card missed"><div class="row">${ic('truck')}<div class="grow"><b>${t('auto_missed_q')}</b><p class="sub">${t('missed_explain')}</p>${st.user.street ? '' : `<p class="sub mt">${t('missed_need_street')}</p>`}</div></div><button class="btn amber" data-act="${st.user.street ? 'missed' : 'open'}" data-v="settings">${t('missed_report')}</button></section>`;
-  return `<section class="card missed"><b>${t('missed_you')}</b><div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="3" aria-valuenow="${m.count}"><span style="width:${Math.min(100, m.count / 3 * 100)}%"></span></div><p class="sub">${t('missed_count', {n:m.count, street:st.user.street})}</p></section>`;
+  return `<section class="card missed"><b>${t('missed_you')}</b><div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="3" aria-valuenow="${m.count}"><span style="width:${Math.min(100, m.count / 3 * 100)}%"></span></div><p class="sub">${t('missed_count', {n:m.count, street:st.user.street})}</p>${see}</section>`;
 }
 function cRow(c){ const s = stepOf(c); return `<button class="crow" data-act="open-c" data-id="${esc(c.id)}"><span class="crow-ic">${ic(CICON[c.cat] || 'flag')}</span><span class="grow"><b>${t('cat_' + c.cat)}</b><small>${esc(placeName(c))} · ${esc(fWhen(c.filedAt))}</small></span><span class="st s${s}">${t(stepKeys(c)[s])}</span></button>`; }
 const cbCard = () => `<section class="card"><b>${t('cant_solve')}</b><p class="sub">${t('cant_solve_d')}</p><button class="btn ghost sm" data-act="open" data-v="callback">${ic('phone')}${t('request_call')}</button></section>`;
@@ -831,7 +854,7 @@ function vReportNew(){
     : `<label class="drop"><input type="file" accept="image/*,video/*" data-change="rf-file" aria-label="${esc(tt('add_proof'))}"><span class="oi">${ic('camera')}</span><span><b>${t('add_proof')}</b><small>${t('add_proof_d')}</small></span></label>`;
   let where;
   if (R.placeMode === 'home') where = `<p class="addr">${ic('pin')}<span>${esc(st.user.address || st.user.street || tt('legend_you'))}</span></p>`;
-  else if (R.placeMode === 'gps') where = `<div class="locrow"><button class="btn ghost sm" data-act="rf-loc">${ic('pin')}${t('use_my_loc')}</button><p class="sub" id="rf-locmsg">${locMsg(R)}</p></div><div class="mapbox kmap pick mt" data-map="rgps"></div>`;
+  else if (R.placeMode === 'gps') where = `<div class="locrow"><button class="btn ghost sm" data-act="rf-loc">${ic('pin')}${t('use_my_loc')}</button><p class="sub" id="rf-locmsg">${locMsg(R)}</p></div><div class="mapbox kmap pick mt" data-map="rgps"></div>${wasteKey()}`;
   else where = `<input class="field mt" data-bind="rf.place" value="${esc(R.place)}" placeholder="${esc(tt('landmark_ph'))}" aria-label="${esc(tt('landmark_ph'))}">`;
   return `<section><p class="lbl">1 · ${t('step_what')}</p><div class="col">${CATS.map(c => `<button class="opt ${R.cat === c.k ? 'on' : ''}" data-act="rf-cat" data-v="${c.k}" aria-pressed="${R.cat === c.k}"><span class="oi">${ic(c.icon)}</span><span><b>${t('cat_' + c.k)}</b><small>${t('cat_' + c.k + '_d')}</small></span></button>`).join('')}</div>${E.cat ? `<p class="err">${t('pick_category')}</p>` : ''}</section>
 <section><p class="lbl">2 · ${t('add_proof')}${R.cat === 'person' ? ' <span class="req">*</span>' : ''}</p>${proof}<p class="privacy">${ic('shield')}<span>${t('proof_private')}</span></p>${E.proof ? `<p class="err">${t('proof_needed')}</p>` : ''}</section>
@@ -852,14 +875,21 @@ function vComplaint(id){
 <section class="card"><h3 class="sec">${t('progress_title')}</h3><ol class="tl">${ks.map((k, i) => `<li class="${i < s || (i === 3 && s === 3) ? 'done' : i === s ? 'now' : ''}"><b>${t(k)}</b><small>${i <= s ? (ts[i] ? esc(fWhen(ts[i])) : '') : t('waiting')}</small>${i === 1 && s >= 1 ? `<small>${who}</small>` : ''}</li>`).join('')}${s === 3 ? `<li class="${cd >= 7 ? 'done' : 'now'}"><b>${t('st_check')}</b><small>${t('check_line', {n:Math.min(7, cd)})}</small></li>` : ''}</ol>${s < 3 ? `<p class="note">${t('demo_speed')}</p>` : ''}</section>`;
 }
 function spotLine(s){ return s.k === 'g' ? L(s.hours) : tt('reports_7d', {n:sum(s.r7 || [])}); }
+function repPlace(r){ const sp = r.spotId && spots().find(x => x.id === r.spotId); return r.placeKey ? tt(r.placeKey) : sp ? L(sp.name) : r.place; }
 function vMap(){
-  const F = U.mapFilter, fl = [['all', 'filter_all'], ['g', 'legend_green'], ['r', 'legend_red'], ['y', 'legend_yellow']];
-  return `<div class="chips filt">${fl.map(([k, key]) => `<button class="chip ${F === k ? 'on' : ''}" data-act="filter" data-v="${k}" aria-pressed="${F === k}">${k === 'all' ? '' : `<span class="dot ${k}"></span>`}${t(key)}</button>`).join('')}</div>
+  const F = U.mapFilter, all = F === 'all', M = st.missedStreets || [];
+  const fl = [['all', 'filter_all'], ['missed', 'm_missed', 'miss'], ['g', 'legend_green', 'g'], ['r', 'legend_red', 'r'], ['y', 'legend_yellow', 'y'], ['rep', 'legend_reports', 'rep']];
+  const row = (a, id, dot, name, sub) => `<button class="place" data-act="${a}" data-id="${esc(id)}"><span class="dot ${dot}"></span><span class="grow"><b>${esc(name)}</b><small>${esc(sub)}</small></span>${ic('right')}</button>`;
+  const list = (title, rows, none) => rows.length || none ? `<section><h3 class="sec">${t(title)}</h3><div class="col mt">${rows.join('') || `<p class="sub">${t(none)}</p>`}</div></section>` : '';
+  const missed = M.map(m => row('miss', m.id, m.open ? 'miss' : 'miss past', missedName(m), missedLine(m)));
+  const reports = reportsFor(F).slice().sort((a, b) => b.at - a.at).map(r => row('rep', r.id, r.cat === 'missed' ? 'rep m' : 'rep', tt('cat_' + r.cat), [repPlace(r), fWhen(r.at), tt(SEED.stepKeys(r.cat)[r.step])].filter(Boolean).join(' · ')));
+  const places = spots().filter(s => all || s.k === F).map(s => row('spot', s.id, s.k, L(s.name), spotLine(s)));
+  return `<div class="chips filt">${fl.map(([k, key, dot]) => `<button class="chip ${F === k ? 'on' : ''}" data-act="filter" data-v="${k}" aria-pressed="${F === k}">${dot ? `<span class="dot ${dot}"></span>` : ''}${t(key)}</button>`).join('')}</div>
 <div class="mapbox kmap tall" data-map="map"></div>
-<div class="legend"><span><i class="dot g"></i>${t('legend_green')}</span><span><i class="dot r"></i>${t('legend_red')}</span><span><i class="dot y"></i>${t('legend_yellow')}</span>${st.user.home ? `<span><i class="dot you"></i>${t('legend_you')}</span>` : ''}${(st.mapReports || []).length ? `<span><i class="dot rep"></i>${t('legend_reports')}</span>` : ''}</div>
+${wasteKey()}
 <p class="note">${t('map_note')}</p>
-<section class="card caution"><b>${ic('alert')}${t('caution_title')}</b><p class="sub">${t('caution_body')}</p></section>
-<section><h3 class="sec">${t('places_title')}</h3><div class="col mt">${spots().filter(s => F === 'all' || s.k === F).map(s => `<button class="place" data-act="spot" data-id="${esc(s.id)}"><span class="dot ${s.k}"></span><span class="grow"><b>${esc(L(s.name))}</b><small>${esc(spotLine(s))}</small></span>${ic('right')}</button>`).join('')}</div></section>`;
+${F === 'missed' ? list('m_missed', missed, 'miss_none') + missedCard(false) + list('legend_reports', reports) : F === 'rep' ? list('legend_reports', reports, 'rep_none')
+    : `${all ? list('m_missed', missed) : ''}<section class="card caution"><b>${ic('alert')}${t('caution_title')}</b><p class="sub">${t('caution_body')}</p></section>${list('places_title', places)}`}`;
 }
 function bars(r7, k){
   r7 = r7 || [0, 0, 0, 0, 0, 0, 0];
@@ -882,12 +912,21 @@ function sheetSpot(id){
 }
 function sheetReport(id){
   const m = (st.mapReports || []).find(x => x.id === id); if (!m) return '';
-  const ks = SEED.stepKeys(m.cat), sp = m.spotId && spots().find(x => x.id === m.spotId);
-  const place = m.placeKey ? tt(m.placeKey) : sp ? L(sp.name) : m.place;
-  return `<div class="grab"></div><div class="sh-head"><span class="dot lg rep"></span><div class="grow"><h3>${t('cat_' + m.cat)}</h3><span class="kind">${t('rep_title')}</span></div><button class="ibtn" data-act="close" aria-label="${esc(tt('close'))}">${ic('x')}</button></div>
-<p class="addr">${ic('pin')}<span>${esc(place)}</span></p>${m.summary ? `<div class="ai"><h4>${ic('spark')}${t('ai_check_title')}</h4><p>${esc(m.summary)}</p></div>` : ''}
+  const ks = SEED.stepKeys(m.cat), sp = m.spotId && spots().find(x => x.id === m.spotId), place = repPlace(m);
+  return `<div class="grab"></div><div class="sh-head"><span class="dot lg rep${m.cat === 'missed' ? ' m' : ''}"></span><div class="grow"><h3>${t('cat_' + m.cat)}</h3><span class="kind">${t('rep_title')}</span></div><button class="ibtn" data-act="close" aria-label="${esc(tt('close'))}">${ic('x')}</button></div>
+${place ? `<p class="addr">${ic('pin')}<span>${esc(place)}</span></p>` : ''}${m.summary ? `<div class="ai"><h4>${ic('spark')}${t('ai_check_title')}</h4><p>${esc(m.summary)}</p></div>` : ''}
 <dl class="facts"><dt>${t('filed_on')}</dt><dd>${esc(fWhen(m.at))}</dd></dl><p><span class="st s${m.step}">${t(ks[m.step] || ks[0])}</span></p>
 <p class="privacy">${ic('shield')}<span>${t('rep_private')}</span></p>${sp ? `<button class="btn soft" data-act="spot" data-id="${esc(sp.id)}">${ic('map')}${esc(L(sp.name))}</button>` : ''}`;
+}
+function sheetMissed(id){
+  const m = (st.missedStreets || []).find(x => x.id === id); if (!m) return '';
+  const own = m.id === st.missed.street, today = m.r7[6];
+  return `<div class="grab"></div><div class="sh-head"><span class="dot lg miss${m.open ? '' : ' past'}"></span><div class="grow"><h3>${esc(missedName(m))}</h3><span class="kind m">${t(m.open ? 'm_missed' : 'miss_past')}</span></div><button class="ibtn" data-act="close" aria-label="${esc(tt('close'))}">${ic('x')}</button></div>
+${m.step ? `<p><span class="st s${m.step}">${t(SEED.stepKeys('missed')[m.step])}</span> <span class="note">${m.step > 1 ? t('st_alerted') + ': ' : ''}${esc(fWhen(m.alertedAt))}</span></p>`
+    : today ? `<div><div class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="${SEED.MISSED_ALERT_AT}" aria-valuenow="${today}"><span style="width:${Math.min(100, today / SEED.MISSED_ALERT_AT * 100)}%"></span></div><p class="sub">${t('missed_count', {n:today, street:missedName(m)})}</p></div>` : ''}
+<div><p class="lbl">${t('reports_7d', {n:sum(m.r7)})}</p>${bars(m.r7, 'm')}</div>
+${own && !st.missed.mine && !st.missed.alertedAt ? `<button class="btn amber" data-act="missed">${ic('truck')}${t('missed_report')}</button>` : ''}
+<p class="privacy">${ic('shield')}<span>${t('miss_private')}</span></p>`;
 }
 function sheetNotifs(){
   const list = st.notifs.slice().sort((a, b) => b.at - a.at).map(n => { const [a, b] = nText(n); return `<li class="nt ${n.read ? '' : 'unread'}"><span class="tic">${ic(n.kind === 'sms' ? 'chat' : (n.icon || 'bell'))}</span><div><b>${esc(a)}</b><span>${esc(b)}</span><small>${esc(fWhen(n.at))}${n.kind === 'sms' ? ' · SMS' : ''}</small></div></li>`; }).join('');
@@ -911,10 +950,10 @@ function routeStreets(){
 function vKasa(){
   const I = trackInfo();
   const top = st.user.verified
-    ? `<section class="card" id="k-card">${kCard(I)}</section><div class="mapbox kmap" data-map="kasa"></div>${routeStreets()}`
+    ? `<section class="card" id="k-card">${kCard(I)}</section><div class="mapbox kmap" data-map="kasa"></div>${wasteKey()}${routeStreets()}`
     : verifyBanner();
   return `${top}
-${missedCard(false)}
+${missedCard(true)}
 <section class="card"><h3 class="sec">${t('schedule')}</h3><div>${weekRows()}</div><p class="note">${t('sched_note')}</p></section>
 <section class="card"><h3 class="sec">${t('notify_title')}</h3><div>${swRow('n_two_days', st.prefs.two, 'pref', 'two')}${swRow('n_start', st.prefs.start, 'pref', 'start')}${swRow('n_5min', st.prefs.five, 'pref', 'five')}</div><p class="lbl">${t('via')}</p><div class="seg">${['app', 'sms', 'call'].map(v => `<button class="${st.prefs.via === v ? 'on' : ''}" data-act="via" data-v="${v}" aria-pressed="${st.prefs.via === v}">${t('via_' + v)}</button>`).join('')}</div><p class="note">${t('n_sim_note')}</p></section>`;
 }
@@ -936,7 +975,7 @@ function vBookTrack(){
   if (b.phase === 'scheduled') return `<section class="card done-card"><div class="done-ic">${ic('check')}</div><h2 class="t">${t('bk_sched_t')}</h2><p>${t('bk_sched_b', {slot:tt('when_' + b.when)})}</p></section><section class="card">${bkFacts(b)}${b.price ? `<p class="note">${t('pay_note', {amt:inr(b.price)})}</p>` : ''}</section><button class="btn ghost" data-act="bk-cancel">${t('cancel')}</button>`;
   const head = {finding:t('finding'), onway:t('on_way', {name:dv && dv.name ? dv.name : (dv && dv.vehicleNo) || ''}), arrived:t('arrived'), done:t('picked')}[b.phase] || '';
   const showMap = b.phase === 'onway' || b.phase === 'arrived';
-  return `<section class="card"><div class="sec-row"><h3 class="sec">${head}</h3>${b.phase === 'finding' ? spin() : ''}</div>${b.phase === 'onway' ? `<p class="eta" id="bk-eta">${esc(bookEta())}</p>` : ''}${showMap ? `<div class="mapbox kmap" data-map="book"></div>` : ''}${dv && b.phase !== 'finding' ? `<div class="driver"><span class="dav">${ic(dv.name ? 'user' : 'truck')}</span><div class="grow"><b>${dv.name ? esc(dv.name) : t('veh_' + (dv.kind || b.veh))}</b><small>${dv.name ? t('veh_' + (dv.kind || b.veh)) + ' · ' : ''}${esc(dv.vehicleNo)}</small></div>${dv.phone ? `<a class="ibtn callb" href="tel:+91${esc(dv.phone)}" aria-label="${esc(tt('call_driver'))}" title="${esc(tt('call_driver'))}">${ic('phone')}</a>` : ''}</div>` : ''}${b.phase === 'arrived' ? `<div class="otpbox">${t('share_otp')}<b>${esc(b.otp)}</b></div><button class="btn" data-act="bk-handover">${ic('check')}${t('handed_over')}</button>` : ''}${b.phase === 'done' ? `<div class="done-ic">${ic('check')}</div>` : ''}</section>
+  return `<section class="card"><div class="sec-row"><h3 class="sec">${head}</h3>${b.phase === 'finding' ? spin() : ''}</div>${b.phase === 'onway' ? `<p class="eta" id="bk-eta">${esc(bookEta())}</p>` : ''}${showMap ? `<div class="mapbox kmap" data-map="book"></div>${wasteKey()}` : ''}${dv && b.phase !== 'finding' ? `<div class="driver"><span class="dav">${ic(dv.name ? 'user' : 'truck')}</span><div class="grow"><b>${dv.name ? esc(dv.name) : t('veh_' + (dv.kind || b.veh))}</b><small>${dv.name ? t('veh_' + (dv.kind || b.veh)) + ' · ' : ''}${esc(dv.vehicleNo)}</small></div>${dv.phone ? `<a class="ibtn callb" href="tel:+91${esc(dv.phone)}" aria-label="${esc(tt('call_driver'))}" title="${esc(tt('call_driver'))}">${ic('phone')}</a>` : ''}</div>` : ''}${b.phase === 'arrived' ? `<div class="otpbox">${t('share_otp')}<b>${esc(b.otp)}</b></div><button class="btn" data-act="bk-handover">${ic('check')}${t('handed_over')}</button>` : ''}${b.phase === 'done' ? `<div class="done-ic">${ic('check')}</div>` : ''}</section>
 <section class="card">${bkFacts(b)}${b.price && b.phase !== 'done' ? `<p class="note">${t('pay_note', {amt:inr(b.price)})}</p>` : ''}</section>
 ${b.phase === 'done' ? `<button class="btn" data-act="bk-new">${t('book_again')}</button>` : `<button class="btn ghost" data-act="bk-cancel">${t('cancel')}</button>`}`;
 }
@@ -1001,7 +1040,7 @@ ${verRow()}
 function vVerify(){
   const v = st.user.verify || {status:'none'}, F = U.vf, E = F.errs || {};
   if (st.user.verified && !F.editing) return `<section class="card done-card"><div class="done-ic">${ic('check')}</div><h2 class="t">${t('ver_ok_t')}</h2><p>${t('ver_ok_b', {route:(st.route && st.route.name) || '-'})}</p><p class="sub">${v.by === 'gps' ? t('ver_by_gps') : t('ver_by_office')}</p></section>
-${st.user.home ? `<div class="mapbox kmap sm" data-map="myhome"></div>` : ''}
+${st.user.home ? `<div class="mapbox kmap sm" data-map="myhome"></div>${wasteKey()}` : ''}
 ${v.next ? `<section class="card vban pend"><div class="row">${ic('clock')}<div class="grow"><p class="sub">${t('ver_next_wait')}</p></div></div></section>` : v.nextReason ? `<section class="card vban no"><div class="row">${ic('alert')}<div class="grow"><p class="sub">${t('ver_next_no', {reason:v.nextReason})}</p></div></div></section>` : ''}
 <button class="btn ghost" data-act="vf-edit">${ic('home')}${t('ver_change')}</button>
 <p class="note">${t('ver_private')}</p>`;
@@ -1012,7 +1051,7 @@ ${v.next ? `<section class="card vban pend"><div class="row">${ic('clock')}<div 
 <section><p class="lbl">1 · ${t('ver_step_loc')}</p>
 ${gps ? `<button class="btn soft" data-act="vf-loc"${F.locBusy ? ' disabled' : ''}>${ic('pin')}${t('ver_gps_btn')}</button><p class="sub mt">${t('ver_gps_d')}</p>` : `<div class="hintbox"><p>${t('ver_gps_na')}</p></div>`}
 <p class="sub mt" id="vf-locmsg" aria-live="polite">${vfMsg(F)}</p>${E.pin ? `<p class="err" id="vf-pin-err">${t('ver_need_pin')}</p>` : ''}
-${gps ? `<p class="lbl0 mt">${t('ver_map_t')}</p>` : ''}<div class="mapbox kmap pick mt" data-map="verify"></div>${gps ? `<p class="note">${t('ver_map_d')}</p>` : ''}</section>
+${gps ? `<p class="lbl0 mt">${t('ver_map_t')}</p>` : ''}<div class="mapbox kmap pick mt" data-map="verify"></div>${wasteKey()}${gps ? `<p class="note">${t('ver_map_d')}</p>` : ''}</section>
 <section><label class="lbl" for="vf-addr">2 · ${t('ver_addr_t')}</label><textarea id="vf-addr" class="field" rows="2" data-bind="vf.address">${esc(F.address)}</textarea>
 <label class="lbl mt" for="vf-street">${t('ver_street_t')}</label><input id="vf-street" class="field" data-bind="vf.street" value="${esc(F.street)}" list="vf-streets" autocomplete="off"><datalist id="vf-streets">${allStreets().map(x => `<option value="${esc(x)}">`).join('')}</datalist></section>
 <p class="privacy">${ic('shield')}<span>${t('ver_private')}</span></p>
@@ -1061,7 +1100,7 @@ function callHtml(){
 function renderOverlay(){
   const o = $('#ovl'); if (!o) return;
   let h = '';
-  if (U.sheet && st.logged) h += `<div class="scrim" data-scrim="1"><div class="sheet" role="dialog" aria-modal="true">${U.sheet.type === 'spot' ? sheetSpot(U.sheet.id) : U.sheet.type === 'rep' ? sheetReport(U.sheet.id) : sheetNotifs()}</div></div>`;
+  if (U.sheet && st.logged) h += `<div class="scrim" data-scrim="1"><div class="sheet" role="dialog" aria-modal="true">${U.sheet.type === 'spot' ? sheetSpot(U.sheet.id) : U.sheet.type === 'rep' ? sheetReport(U.sheet.id) : U.sheet.type === 'miss' ? sheetMissed(U.sheet.id) : sheetNotifs()}</div></div>`;
   if (U.call) h += callHtml();
   o.innerHTML = h;
 }
@@ -1119,7 +1158,7 @@ async function submitReport(){
   R.sending = true; render();
   try {
     const photo = R.file && !R.video ? await shrink(R.file) : null;
-    const c = await DATA.call('fileComplaint', {cat:R.cat, placeMode:R.placeMode, place:R.place.trim(), spotId:R.spotId, lat:R.placeMode === 'gps' ? R.lat : null, lng:R.placeMode === 'gps' ? R.lng : null,
+    const c = await DATA.call('fileComplaint', {cat:R.cat, placeMode:R.placeMode, place:R.placeMode === 'other' ? R.place.trim() : '', spotId:R.spotId, lat:R.placeMode === 'gps' ? R.lat : null, lng:R.placeMode === 'gps' ? R.lng : null,
       details:R.details.trim(), who:WHO[R.cat] ? R.who : '', whoId:R.whoId.trim(), proof:R.file ? (R.video ? 'video' : 'photo') : null, ai, photo});
     st.complaints = [c].concat(st.complaints.filter(x => x.id !== c.id));
     clearFile(); U.rf = freshRF(); U.rf.sentId = c.id; save(); render(); toTop();
@@ -1244,6 +1283,8 @@ function act(a, v, id, el){
     case 'filter': U.mapFilter = v; render(); break;
     case 'spot': U.sheet = {type:'spot', id}; renderOverlay(); break;
     case 'rep': U.sheet = {type:'rep', id}; renderOverlay(); break;
+    case 'miss': U.sheet = {type:'miss', id}; renderOverlay(); break;
+    case 'see-missed': U.mapFilter = 'missed'; U.tab = 'map'; U.stack = []; U.sheet = null; render(); toTop(); break;
     case 'spot-ai': spotAI(id); break;
     case 'spot-report': { const s = spots().find(x => x.id === id); U.sheet = null; U.tab = 'report'; U.stack = []; U.repTab = 'new'; U.rf = freshRF(); U.rf.cat = 'dumping'; U.rf.placeMode = 'other'; U.rf.place = s ? L(s.name) : ''; U.rf.spotId = s ? s.id : null; render(); toTop(); break; }
     case 'vf-loc': locateHome(); break;
@@ -1347,7 +1388,7 @@ DATA.ready.then(mode => {
     if (!DATA.api.hasSession()) signedOut();
     else { refresh(); startWatch(); pollTrack(true); }
   }
-  else DATA.call('publicMap').then(m => { m = cleanBoot(m); st.spots = m.spots; st.mapReports = m.mapReports; if (m.ward) st.ward = m.ward; }).catch(() => {});
+  else DATA.call('publicMap').then(m => { m = cleanBoot(m); st.spots = m.spots; st.mapReports = m.mapReports; st.missedStreets = m.missedStreets; if (m.ward) st.ward = m.ward; }).catch(() => {});
   // someone may already be typing their number: don't pull the field out from under them
   const a = document.activeElement;
   if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.closest('#view')) pendingRender = true; else render();

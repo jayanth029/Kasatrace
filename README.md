@@ -13,9 +13,9 @@ In **English, Hindi and Kannada**, built for ages 18 to 75: large text, read-alo
 1. **Confirm your home, no ID needed.** Stand at home and tap *Use my current location*. If the phone's location is accurate to 100 m and close to a collection route, your home is confirmed at once and linked to that route's truck. If the phone can't share its location, tap your home on the map instead; the ward office checks that pin first. Your exact location is seen only by ward officials, never on the public map.
 2. **Your area truck, live.** Confirmed homes see their own area's truck moving on the street map, with "reaches your home in about N minutes", a start alert and a 5-minute alert. If the truck breaks down, you are told at once, and when the ward office sends another truck, the map follows the new one.
 3. **Report a problem** with a photo and "My location now". Track it as staff act on it, and get a 7-day "still clean?" check.
-4. **Waste map** on Google Maps (OpenStreetMap until you add a key): green = give waste here, red = cleaned, no dumping, yellow = watched. Citizens' reports appear as anonymous pins.
+4. **Waste map** on Google Maps (OpenStreetMap until you add a key): green = give waste here, red = cleaned, no dumping, yellow = watched. A street where the pickup was missed is orange, with the number of reports today (dotted: earlier this week). Citizens' reports appear as anonymous pins. All of this is on every other map too, for citizens and staff.
 5. **Book a pickup**: snap a photo and AI estimates the weight. Free from 7 kg; Rs 20 for each kg short of 7. The vehicle shows on the map on its way, and the driver's weighed kg sets the final price.
-6. **The auto didn't come**: when 3 homes on a street report it, the collection team is alerted.
+6. **The auto didn't come**: one report marks the street on every map; when 3 homes on a street report it, the collection team is alerted.
 7. **Sell recyclables**, paid by UPI after weighing, and **KasaMitra**, the AI helper.
 
 People who haven't confirmed their home yet can use everything except truck tracking. Moving house? Share the new location any time; a hand-placed pin keeps your current home (and its truck) until the office checks it.
@@ -89,6 +89,7 @@ Good to know:
 3. **Driver** (add one in *Staff*, linked to KA 02 HF 2290): log in on a phone, *Start collection*. The citizen's *Daily Kasa* shows the truck and its ETA.
 4. **Driver:** *Report breakdown*. The citizen is told. **Officer:** on *Live map* the route turns red; choose the spare and *Send this vehicle*. The citizen's map follows the new truck.
 5. **Citizen:** *Report* > *My location now* with a photo. **Officer:** assign it to a marshal; the **marshal** resolves it with a photo.
+6. **Citizen:** add your street in *Settings* (for example 3rd Cross), then *Map* > *Pickup missed* > *Report missed pickup*. The street turns orange on every map: the neighbours', the driver's and the officer's. The third home that reports alerts the collection team.
 
 ## Other ways to open it
 
@@ -132,8 +133,8 @@ tests/                                  API, AI, browser and browser-only tests
 ## Tests
 
 ```bash
-npm test                 # 36 API checks (citizen, 4 staff roles, home confirmation by location, GPS, breakdowns, privacy) + 5 AI request checks
-npm run test:browser     # 17 checks in real browsers: citizen, officer, driver, agent and marshal at once; plus browser-only and Google Maps modes (needs Playwright)
+npm test                 # 40 API checks (citizen, 4 staff roles, home confirmation by location, GPS, breakdowns, privacy) + 5 AI request checks
+npm run test:browser     # 19 checks in real browsers: citizen, officer, driver, agent and marshal at once; plus browser-only and Google Maps modes (needs Playwright)
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/postgres/schema.sql -f db/postgres/test.sql   # PostgreSQL rules and row-level security
 ```
 
@@ -141,5 +142,6 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/postgres/schema.sql -f db/postgres
 
 - No ID is ever asked for or stored. A home is confirmed by its location, and exact home locations are seen only by ward officers and call-centre agents, never by drivers, marshals or other citizens.
 - Proof photos and the house, vehicle or staff numbers citizens give are evidence for officials only.
-- The public map shows anonymous reports: no names, phone numbers or photos, and never reports about a person or a staff member.
+- The public map shows anonymous reports: no names, phone numbers or photos, and never reports about a person or a staff member. A report sent from home is shown on the truck's route close by, never at the home.
+- A missed pickup shows only the street and how many reports came in. A street that no route lists was typed by hand and could be an address, so only the ward office and the call centre see it.
 - A citizen sees only their own area's truck, and only after their home is confirmed.
