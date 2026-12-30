@@ -34,6 +34,8 @@ function timeEN(t){
 const ACTIVE_PICKUP = ['finding', 'scheduled', 'onway', 'arrived'];
 const CB_CATS = ['missed', 'dumping', 'staff', 'billing', 'app', 'other'];
 const CLIENT_NOTIFS = ['nt_5_t'];
+const GPS_PLACE = 'GPS location';                    // the place of a report sent with "my location now"
+const total = a => a.reduce((x, y) => x + y, 0);
 const PUBLIC_CATS = ['dumping', 'missed', 'other'];   // reports about a person or staff member never go on the public map
 const VEH_STATUS = ['ok', 'broken', 'spare', 'off'];
 
@@ -97,10 +99,64 @@ function createService(store, opts){
       return Object.assign({}, s, {r7, rep: r.slice(-10).map(x => x.text)});
     });
   }
-  function mapReportsView(list){
-    return list.filter(c => !c.demo && PUBLIC_CATS.includes(c.cat) && (c.x != null || c.lat != null)).map(c => ({
-      id: c.id, cat: c.cat, place: c.place || '', placeKey: c.placeKey || '', step: c.step, at: c.filedAt,
-      x: c.x, y: c.y, lat: c.lat == null ? null : c.lat, lng: c.lng == null ? null : c.lng, spotId: c.spotId || null, summary: (c.ai && c.ai.summary) || ''}));
+  /** Where a report goes on the public map, and what its place is called there; null: not on the map. One sent from "my home" goes on the
+      collection route near it, rounded to 100 m, under the street name the route lists: never at the home, and never an address someone typed. */
+  function publicPlace(c, routes){
+    const fromHome = !c.spotId && c.place !== GPS_PLACE && (c.lat != null || c.place === 'Home' || norm(c.place) === norm(c.street));
+    const as = (lat, lng, x, y) => ({place: c.place || '', lat, lng, x, y});
+    if (!fromHome && c.lat != null) return as(c.lat, c.lng, c.x, c.y);
+    const on = SEED.listedStreet(fromHome ? c.street : c.place, routes); let q = null;
+    if (c.lat != null){
+      const home = [c.lat, c.lng], near = nearestRoute(routes, home);
+      if (near) q = SEED.onRoute(near.route, (Math.floor(SEED.project(near.route.path, home).s / 100) + 0.5) * 100);
+    } else if (on){   // only the street is known: somewhere along it
+      const m = SEED.streetOnRoute(on.name, routes);
+      q = SEED.onRoute({path: m.path, pathXY: m.xy}, (0.15 + 0.7 * (SEED.hash(c.id) % 100) / 100) * SEED.pathLen(m.path));
+    } else if (!fromHome) return as(null, null, c.x, c.y);   // a landmark: the drawn map knows roughly where it is
+    if (!q) return null;
+    return Object.assign(as(q.p[0], q.p[1], q.xy ? q.xy[0] : null, q.xy ? q.xy[1] : null), fromHome ? {place: on ? on.name : ''} : {});
+  }
+  function mapReportsView(list, routes, ms){
+    const marked = c => c.filedBy === 'system' && ms.streets.some(m => m.path && m.id === ms.idOf.get(norm(c.street)));   // the team's alert for a street that is marked itself needs no pin
+    return list.filter(c => !c.demo && PUBLIC_CATS.includes(c.cat) && !marked(c)).map(c => {
+      const at = publicPlace(c, routes);
+      return at && (at.x != null || at.lat != null) ? Object.assign({id: c.id, cat: c.cat, placeKey: c.placeKey || '', step: c.step, at: c.filedAt, spotId: c.spotId || null, summary: (c.ai && c.ai.summary) || ''}, at) : null;
+    }).filter(Boolean);
+  }
+  /** The streets where the pickup was missed in the last 7 days, for every map: {streets: [{id, street, r7 (reports a day), step, open, alertedAt, path, xy}],
+      idOf: Map(streetKey -> id)}. open: missed today, or the team has not finished yet. It never says who reported. role: the staff member asking, if any.
+      A street name that no route lists was typed by a citizen and may hold their address, so only officers and call-centre agents see it, and its id does not come from it. */
+  async function missedStreets(t, routes, complaints, role){
+    const typedToo = role === 'officer' || role === 'agent', idOf = new Map();
+    const d0 = SEED.startOfDay(t), days = [6, 5, 4, 3, 2, 1, 0].map(i => SEED.dayKey(d0 - i * DAY + DAY / 2)), today = days[6], by = new Map();
+    let list, alerts;
+    try { [list, alerts] = await Promise.all([store.listMissed({since: days[0]}), store.listAlerts({since: days[0]})]); }
+    catch (e) { return {streets: [], idOf}; }   // the maps still work without this layer
+    const keys = [...new Set(list.map(m => m.streetKey))];
+    const homes = await Promise.all(keys.map(k => store.listUsers({streetKey: k}).then(us => us.filter(isVerified).map(homeOf).filter(Boolean)).catch(() => [])));   // without them, the street's share of its route will do
+    keys.forEach((key, n) => {
+      const reps = list.filter(m => m.streetKey === key), typed = reps[0].street, on = SEED.listedStreet(typed, routes), id = 'm' + SEED.hash(on ? norm(on.name) : reps[0].id).toString(36);
+      let g = by.get(id);
+      if (!g){
+        const at = SEED.streetOnRoute(typed, routes, homes[n]);
+        if (!at && !typedToo) return;
+        g = {id, street: (at && at.name) || (typedToo ? typed : ''), r7: days.map(() => 0), step: 0, open: false, alertedAt: 0, path: at ? at.path : null, xy: at ? at.xy : null, last: null};
+        if (role) g.routeId = at ? at.routeId : null;
+        by.set(id, g);
+      }
+      idOf.set(key, id);
+      reps.forEach(m => { const i = days.indexOf(m.day); if (i >= 0) g.r7[i]++; });
+      alerts.filter(a => a.streetKey === key).forEach(a => { if (!g.last || a.at > g.last.at) g.last = a; });
+    });
+    const streets = [...by.values()].map(g => {
+      const a = g.last, c = a && complaints.find(x => x.id === a.complaintId);
+      let step = a ? (c ? c.step : a.day === today ? 1 : 3) : 0;
+      if (step === 3 && g.r7[6] && a.day !== today) step = 0;   // missed again since
+      delete g.last;
+      if (role && role !== 'driver') g.complaintId = a ? a.complaintId : null;
+      return Object.assign(g, {step, alertedAt: step ? a.at : 0, open: step === 1 || step === 2 || (!step && g.r7[6] > 0)});
+    }).sort((a, b) => b.open - a.open || b.r7[6] - a.r7[6] || total(b.r7) - total(a.r7) || a.street.localeCompare(b.street));
+    return {streets, idOf};
   }
   const missedView = (list, alert, uid) => ({count: list.length, mine: list.some(e => e.uid === uid && !e.sim), alertedAt: alert ? alert.at : 0});
   function currentPickup(list, t){
@@ -256,12 +312,13 @@ function createService(store, opts){
       store.listMissed({day, streetKey: sk}), store.getAlert(day, sk), store.listComplaints({since: t - 7 * DAY}), settings(), store.listRoutes(), rates()]);
     const who = {}; ev.forEach(e => { who[e.cid] = e.whoId || ''; });
     const r = isVerified(u) && u.routeId ? routes.find(x => x.id === u.routeId) : null;
+    const ms = await missedStreets(t, routes, recent);
     return {
       user: publicUser(u),
       complaints: mine.map(c => Object.assign({}, c, {whoId: who[c.id] || ''})),
       notifs, sales, pickup: currentPickup(pickups, t),
-      spots: spotsView(spots, reps, t), mapReports: mapReportsView(recent),
-      missed: missedView(missed, alert, u.id),
+      spots: spotsView(spots, reps, t), mapReports: mapReportsView(recent, routes, ms), missedStreets: ms.streets,
+      missed: Object.assign(missedView(missed, alert, u.id), {street: ms.idOf.get(sk) || ''}),
       route: r ? {id: r.id, name: r.name, streets: r.streets || [], color: r.color || '', path: r.path || [], pathXY: r.pathXY || []} : null,
       streets: Array.from(new Set([].concat(...routes.map(x => x.streets || [])))).sort(),
       sched: {dryDays: s.dryDays, slot: s.slot}, rates: rc, ward: {center: SEED.WARD.center, zoom: SEED.WARD.zoom},
@@ -295,11 +352,12 @@ function createService(store, opts){
     }
     return out;
   }
-  /** The public map, for anyone: places, report counts and anonymous reports. */
+  /** The public map, for anyone: places, report counts, anonymous reports and streets where the pickup was missed. */
   async function publicMap(){
     const t = now();
-    const [spots, reps, recent] = await Promise.all([store.listSpots(), store.listSpotReports({since: SEED.startOfDay(t) - 6 * DAY}), store.listComplaints({since: t - 7 * DAY})]);
-    return {spots: spotsView(spots, reps, t), mapReports: mapReportsView(recent), ward: {center: SEED.WARD.center, zoom: SEED.WARD.zoom}};
+    const [spots, reps, recent, routes] = await Promise.all([store.listSpots(), store.listSpotReports({since: SEED.startOfDay(t) - 6 * DAY}), store.listComplaints({since: t - 7 * DAY}), store.listRoutes()]);
+    const ms = await missedStreets(t, routes, recent);
+    return {spots: spotsView(spots, reps, t), mapReports: mapReportsView(recent, routes, ms), missedStreets: ms.streets, ward: {center: SEED.WARD.center, zoom: SEED.WARD.zoom}};
   }
 
   /* ---------- citizen: complaints ---------- */
@@ -321,7 +379,7 @@ function createService(store, opts){
     const proof = input.proof === 'video' ? 'video' : (photo || input.proof === 'photo') ? 'photo' : null;
     if (cat === 'person' && !proof && !by) fail('proof', 'A photo or video is needed for this report.');
     const mode = oneOf(input.placeMode, ['home', 'gps', 'other'], 'home');
-    let place = mode === 'other' ? str(input.place, 160) : mode === 'gps' ? str(input.place, 160) || 'GPS location' : (u.street || str(input.place, 160) || 'Home');
+    let place = mode === 'other' ? str(input.place, 160) : mode === 'gps' ? str(input.place, 160) || GPS_PLACE : (u.street || str(input.place, 160) || 'Home');
     if (!place) fail('place', 'Tell us where it is.');
     const who = SEED.WHO[cat] ? oneOf(input.who, SEED.WHO[cat], SEED.WHO[cat][0]) : '';
     const whoId = who && who !== 'unknown' ? str(input.whoId, 80) : '';
@@ -372,7 +430,8 @@ function createService(store, opts){
         await store.saveAlert(alert);
         const homes = await store.listUsers({streetKey: sk});
         if (!homes.some(x => x.id === u.id)) homes.push(u);
-        await notifyMany(homes, x => ({tk: 'nt_alert_t', bk: 'nt_alert_b', v: {street: x.street}, icon: 'alert'}));
+        const onMap = SEED.streetOnRoute(u.street, await store.listRoutes(), homes.filter(isVerified).map(homeOf).filter(Boolean));
+        await notifyMany(homes, x => ({tk: 'nt_alert_t', bk: onMap ? 'nt_alert_b' : 'nt_alert_b2', v: {street: x.street}, icon: 'alert'}));
         emit('complaint', {uid: u.id}); emit('map', {}); emit('staff', {});
       }
     }
@@ -595,7 +654,9 @@ function createService(store, opts){
     const runs = F.runs;
     if (role === 'officer' || role === 'agent'){ try { if (await purgeIdProofs(users)) emit('staff', {}); } catch (e) { /* tried again next time */ } }
     const pending = users.filter(waitingCheck).map(u => citizenView(u));
+    const ms = await missedStreets(t, F.routes, real, role);
     const out = {now: t, me: staffPublic(meS || {id: ctx.staffId, name: '', role}), role, settings: F.s, routes: F.routes, vehicles: veh, runs,
+      missedStreets: ms.streets, mapReports: mapReportsView(real.filter(c => c.filedAt >= t - 7 * DAY), F.routes, ms),   // the public map's data: drivers see no more than citizens do
       ward: {center: SEED.WARD.center, zoom: SEED.WARD.zoom}};
     const done30 = pickups.filter(p => p.status === 'done' && p.doneAt > t - 30 * DAY);
     const overview = {
@@ -622,7 +683,7 @@ function createService(store, opts){
       const r = F.routes.find(x => x.vehicleNo === mine) || null;
       Object.assign(out, {myVehicle: veh.find(v => v.vehicleNo === mine) || null, myRoute: r, myRun: r ? (runs.find(x => x.routeId === r.id) || null) : null,
         pickups: pickups.filter(p => p.vehicleNo && p.vehicleNo === mine && p.status !== 'cancelled' && (ACTIVE_PICKUP.includes(p.status) || p.doneAt > t - 12 * HOUR)),
-        sales: realSales.filter(s => s.status === 'booked' && s.slot < t + 2 * DAY), spots: sv.filter(s => s.k === 'g')});
+        sales: realSales.filter(s => s.status === 'booked' && s.slot < t + 2 * DAY), spots: sv});
     }
     return out;
   }

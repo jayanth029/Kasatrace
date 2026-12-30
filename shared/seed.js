@@ -103,6 +103,55 @@ function project(path, p){  // nearest point of the path to p: {s: metres along,
   }
   return best;
 }
+/** The point s metres along a route: p on the real map, xy on the drawn one (null when the route has no drawn path). */
+function onRoute(r, s){
+  const P = r.path, X = Array.isArray(r.pathXY) && r.pathXY.length === P.length ? r.pathXY : null;
+  const mix = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+  let left = Math.max(0, s);
+  for (let i = 1; i < P.length; i++){
+    const d = dist(P[i - 1], P[i]);
+    if (left <= d || i === P.length - 1){ const f = d ? Math.min(1, left / d) : 0; return {p: mix(P[i - 1], P[i], f), xy: X ? mix(X[i - 1], X[i], f) : null}; }
+    left -= d;
+  }
+  return null;
+}
+/** A route between a and b metres along it, as {path, xy}. */
+function stretch(r, a, b){
+  a = Math.max(0, a); b = Math.min(pathLen(r.path), b);
+  const pts = [onRoute(r, a)]; let at = 0;
+  for (let i = 1; i < r.path.length; i++){ at += dist(r.path[i - 1], r.path[i]); if (at > a && at < b) pts.push({p: r.path[i], xy: (r.pathXY || [])[i] || null}); }
+  pts.push(onRoute(r, b));
+  return {path: pts.map(q => q.p.map(v => Math.round(v * 1e6) / 1e6)), xy: pts.every(q => q.xy) ? pts.map(q => q.xy.map(v => Math.round(v * 10) / 10)) : null};
+}
+/** The route that lists a street, and where in its list: "3rd Cross Road" is "3rd Cross", but "21st Cross" is not "1st Cross". */
+function listedStreet(street, routes){
+  const plain = s => norm(s).replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim(), want = plain(street);
+  if (!want) return null;
+  for (const same of [x => x === want, x => x && (' ' + want + ' ').includes(' ' + x + ' ')]){
+    for (const r of routes || []){
+      const i = r.active === false || !Array.isArray(r.path) || r.path.length < 2 ? -1 : (r.streets || []).findIndex(x => same(plain(x)));
+      if (i >= 0) return {route: r, i, of: r.streets.length, name: r.streets[i]};
+    }
+  }
+  return null;
+}
+/** The stretch of a collection route to mark for a street: {name, routeId, path, xy}, or null when nothing says where the street is.
+    Confirmed homes on the street show where it is; the ends are rounded, so the marking never points at one home. Without any,
+    the street gets its share of the route that lists it, in the order the truck drives: an approximate place. */
+function streetOnRoute(street, routes, homes){
+  const on = listedStreet(street, routes);
+  const near = on ? [on.route] : (routes || []).filter(r => r.active !== false && Array.isArray(r.path) && r.path.length > 1);
+  const best = near.map(r => ({r, q: (homes || []).map(h => project(r.path, h)).filter(q => q && q.d <= 2 * ROUTE_MATCH_M)})).filter(x => x.q.length)
+    .sort((a, b) => b.q.length - a.q.length || sum(a.q.map(q => q.d)) - sum(b.q.map(q => q.d)))[0];
+  const as = (r, a, b) => Object.assign({name: on ? on.name : '', routeId: r.id}, stretch(r, a, b));
+  if (best){
+    const s = best.q.map(q => q.s).sort((a, b) => a - b), mid = s[s.length >> 1], S = s.filter(x => Math.abs(x - mid) <= 300);
+    return as(best.r, Math.floor(S[0] / 100) * 100 - 50, Math.floor(S[S.length - 1] / 100) * 100 + 150);
+  }
+  if (!on) return null;
+  const one = pathLen(on.route.path) / on.of, gap = on.of > 1 ? one * 0.07 : 0;
+  return as(on.route, on.i * one + (on.i ? gap : 0), (on.i + 1) * one - (on.i < on.of - 1 ? gap : 0));
+}
 function heading(a, b){ return (Math.atan2((b[1] - a[1]) * Math.cos(a[0] * Math.PI / 180), b[0] - a[0]) * 180 / Math.PI + 360) % 360; }
 // The drawn ward map (360 x 460 units) used when real map tiles cannot load (the Claude-hosted link).
 const GEO = {north: 12.94089, south: 12.90845, west: 77.51739, east: 77.52485};
@@ -204,6 +253,6 @@ function spotDoc(s, now){
 return {DAY, HOUR, MIN, WARD, DEFAULT_ADDRESS, DEFAULT_STREET, DEFAULT_PREFS, STAFF, ROLES, VEHICLES, ROUTES, DEPOT,
   CATS, WHO, WASTE_TYPES, WHEN, SIZE_EST, RATES, FREE_KG, priceFor, MISSED_ALERT_AT, RED_TO_YELLOW_AT, stepKeys, CAT_EN,
   AVG_KMH, GPS_FRESH_MS, SIM_LAP_MS, PICKUP_DISPATCH_MS, PICKUP_TRAVEL_MS, GPS_VERIFY_ACC_M, ROUTE_MATCH_M,
-  dist, pathLen, pointAt, project, heading, GEO, toXY, toLL, poly, STREETS,
+  dist, pathLen, pointAt, project, onRoute, listedStreet, streetOnRoute, heading, GEO, toXY, toLL, poly, STREETS,
   SPOTS, hash, dayKey, startOfDay, complaintId, norm, matchSpot, mapPos, spotDoc};
 });
